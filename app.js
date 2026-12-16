@@ -1,6 +1,6 @@
 /* Sammelmappe – persönliche Dokumentenablage (läuft vollständig auf dem Gerät) */
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 /* =========================================================================
    Hilfsfunktionen
@@ -136,6 +136,9 @@ const cvars = (c) => { const k = COLORS[c] ? c : 'lavender'; return `--c-bg:var(
 /* =========================================================================
    Vorlagen (Struktur beim ersten Start – alles änderbar)
    ========================================================================= */
+const FUEL_SUB = ['Tankbelege', 'tankstelle, kraftstoff, super e10, super e5, super plus, diesel, benzin, zapfsäule, adblue, ladesäule, ladevorgang', 'Tankbeleg'];
+const FUEL_FIELDS = [{ name: 'Liter', type: 'number' }, { name: 'Kilometerstand', type: 'number' }];
+const FUEL_BRANDS = [['aral', 'Aral'], ['shell', 'Shell'], ['esso', 'Esso'], ['totalenergies', 'TotalEnergies'], ['total', 'TotalEnergies'], ['jet', 'JET'], ['star', 'star'], ['agip', 'Agip'], ['eni', 'Eni'], ['avia', 'AVIA'], ['hem', 'HEM'], ['orlen', 'ORLEN'], ['bft', 'BFT'], ['raiffeisen', 'Raiffeisen'], ['westfalen', 'Westfalen'], ['omv', 'OMV'], ['q1', 'Q1'], ['tamoil', 'Tamoil'], ['oil!', 'OIL!']];
 const PRESET = [
   { name: 'Steuern & Finanzen', color: 'blue', icon: 'landmark', areas: [
     { name: 'Finanzamt', icon: 'landmark', kw: 'finanzamt, steuernummer, einkommensteuer, steuerbescheid, veranlagung, elster, steuer-id, identifikationsnummer, solidaritätszuschlag, kirchensteuer',
@@ -215,8 +218,9 @@ const PRESET = [
         ['Rundfunkbeitrag', 'rundfunkbeitrag, beitragsservice, beitragsnummer', 'Rundfunkbeitrag'],
         ['Schriftverkehr', 'mitteilung, schreiben, ankündigung', 'Schreiben Vermieter'],
       ] },
-    { name: 'Auto & Mobilität', icon: 'car', kw: 'kfz, fahrzeug, kennzeichen, zulassung, tüv, hauptuntersuchung, kraftfahrzeugsteuer, werkstatt, fahrzeugschein',
-      senders: 'Hauptzollamt, Zulassungsstelle, Werkstatt, TÜV, DEKRA', fields: [{ name: 'Kennzeichen', type: 'text' }], subs: [
+    { name: 'Auto & Mobilität', icon: 'car', kw: 'kfz, fahrzeug, kennzeichen, zulassung, tüv, hauptuntersuchung, kraftfahrzeugsteuer, werkstatt, fahrzeugschein, tankstelle, kraftstoff, zapfsäule',
+      senders: 'Hauptzollamt, Zulassungsstelle, Werkstatt, TÜV, DEKRA, Aral, Shell, Esso, TotalEnergies, JET', fields: [{ name: 'Kennzeichen', type: 'text' }, ...FUEL_FIELDS], subs: [
+        FUEL_SUB,
         ['Zulassung & Fahrzeugpapiere', 'zulassungsbescheinigung, fahrzeugschein, fahrzeugbrief, zulassung', 'Zulassung'],
         ['Kfz-Versicherung', 'kfz-versicherung, kfz-haftpflicht, teilkasko, vollkasko, schadenfreiheitsklasse', 'Kfz-Versicherung'],
         ['Kfz-Steuer', 'kraftfahrzeugsteuer, kfz-steuer, hauptzollamt', 'Kfz-Steuerbescheid'],
@@ -282,7 +286,7 @@ const SUGG_LABEL = { title: 'Titel', sender: 'Absender', ref: 'Aktenzeichen / Nu
 function seedStructure() {
   const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
   return {
-    v: 1,
+    v: 2,
     groups: PRESET.map((g) => ({
       id: sid(), name: g.name, color: g.color, icon: g.icon,
       areas: g.areas.map((a) => ({
@@ -292,6 +296,22 @@ function seedStructure() {
       })),
     })),
   };
+}
+
+/* Ergänzungen für bereits eingerichtete Apps (eigene Änderungen bleiben erhalten) */
+async function migrateStructure() {
+  const st = S.structure; let changed = false;
+  if ((st.v || 1) < 2) {
+    for (const g of st.groups) for (const a of g.areas) {
+      if (a.icon !== 'car' && !/auto/i.test(a.name)) continue;
+      if (!a.subs.some((x) => x.name === 'Tankbelege')) a.subs.splice(0, 0, { id: sid(), name: FUEL_SUB[0], keywords: FUEL_SUB[1].split(',').map((x) => x.trim()), t: FUEL_SUB[2] });
+      a.fields ||= []; for (const f of FUEL_FIELDS) if (!a.fields.some((x) => x.name === f.name)) a.fields.push({ ...f });
+      for (const k of ['tankstelle', 'kraftstoff', 'zapfsäule']) if (!a.keywords.includes(k)) a.keywords.push(k);
+      break;
+    }
+    st.v = 2; changed = true;
+  }
+  if (changed) await saveStructure();
 }
 
 /* =========================================================================
@@ -827,6 +847,27 @@ function analyzeText(text) {
     if (mt) { const ds = fixYear(+mt[1], +mt[2], mt[3]); if (!out.date || ds >= out.date) out.apptDate = ds; }
   }
 
+  // ---------- Tankbeleg ----------
+  const isFuel = /tankstelle|kraftstoff|zapfs|super e ?10|super e ?5|super plus|superplus|\bdiesel\b|\bbenzin\b|adblue|ladesaeule|ladevorgang/.test(t) && /(\d[.,]\d{2,3})\s*(?:l|ltr|liter)\b|eur ?\/ ?l|€ ?\/ ?l|liter|\bltr\b/.test(t);
+  if (isFuel) {
+    const fuel = {};
+    const ml = text.match(/(\d{1,3}[.,]\d{2,3})\s*(?:[IlL|1]{1,2}|ltr\.?|liter)\s*[x×*]/i) || text.match(/(\d{1,3}[.,]\d{2,3})\s*(?:l|ltr\.?|liter)\b/i); if (ml) fuel.liters = parseAmount(ml[1].replace(/(\d)[.,](\d{2,3})$/, '$1,$2'));
+    const mp = text.match(/(\d[.,]\d{3})\s*(?:€|eur)?\s*\/\s*l\b/i) || text.match(/(?:eur|€)\s*\/\s*l(?:iter)?\s*:?\s*(\d[.,]\d{3})/i); if (mp) fuel.ppl = parseFloat(mp[1].replace(',', '.'));
+    const mk = t.match(/super ?e ?10|super ?e ?5|super ?plus|superplus|diesel|adblue|ultimate \w+|v-power \w+|strom/); if (mk) fuel.type = mk[0].replace(/\b\w/g, (c) => c.toUpperCase());
+    // Gesamtbetrag des Belegs
+    let total = null;
+    for (const k of ['zu zahlen', 'summe', 'gesamt', 'total', 'betrag', 'girocard', 'ec-karte', 'kartenzahlung', 'bar']) {
+      for (let i = 0; i < lines.length && total == null; i++) { if (!norm(lines[i]).includes(k)) continue; const am = lines[i].match(/(\d{1,4}[.,]\d{2})(?!\d)/g); if (am) { const v = parseAmount(am[am.length - 1]); if (v && v > 1) total = v; } }
+      if (total != null) break;
+    }
+    if (total == null && fuel.liters && fuel.ppl) total = Math.round(fuel.liters * fuel.ppl * 100) / 100;
+    if (fuel.liters == null && total && fuel.ppl) fuel.liters = Math.round(total / fuel.ppl * 100) / 100;
+    if (total != null) { out.amount = total; out.mode = 'pay'; }
+    out.kind = 'rechnung'; out.paid = true; out.fuel = fuel;
+    for (const [k, name] of FUEL_BRANDS) if (new RegExp('(^|[^a-z0-9])' + reEsc(k) + '($|[^a-z0-9])').test(t)) { out.sender = name; break; }
+    for (const g of groups()) for (const a of g.areas) for (const s2 of a.subs) if (s2.name === 'Tankbelege') { areaSc[a.id] = (areaSc[a.id] || 0) + 8; subSc[a.id + '|' + s2.id] = (subSc[a.id + '|' + s2.id] || 0) + 8; reasons[a.id] = ['Tankbeleg erkannt', ...(reasons[a.id] || [])]; }
+    delete out.installments; delete out.due; delete out.apptDate; delete out.apptTime;
+  }
   // ---------- Ablageort festlegen (nach Termin-Erkennung) ----------
   if (out.apptDate) for (const g of groups()) for (const a of g.areas) if (a.appt && (areaSc[a.id] || 0) > 0) { areaSc[a.id] += 6; reasons[a.id] = ['Termin erkannt', ...(reasons[a.id] || [])]; }
   const bestSub = (aid) => { const a = areaById(aid).area; let b = null, bv = 0; for (const s of a.subs) { const v = subSc[aid + '|' + s.id] || 0; if (v > bv) { bv = v; b = s.id; } } return b; };
@@ -1141,9 +1182,25 @@ function subSections(a, docs, withEmpty) {
   if (rest.length) parts.push(`<div class="card"><div class="subh"><span>Ohne Unterpunkt</span><span class="c">${rest.length}</span></div>${rest.map((d) => docRow(d)).join('')}</div>`);
   return parts.join('') || `<div class="card"><div class="empty">${icon('folder')}Noch keine Dokumente</div></div>`;
 }
+function fuelStats(docs) {
+  const num = (v) => parseAmount(v);
+  const f = docs.filter((d) => d.custom && num(d.custom.Liter));
+  if (!f.length) return null;
+  const liters = sumBy(f, (d) => num(d.custom.Liter)); const cost = sumBy(f, (d) => d.amount);
+  const withKm = f.filter((d) => num(d.custom.Kilometerstand)).sort((a, b) => num(a.custom.Kilometerstand) - num(b.custom.Kilometerstand));
+  let dist = null, cons = null;
+  if (withKm.length >= 2) {
+    dist = num(withKm[withKm.length - 1].custom.Kilometerstand) - num(withKm[0].custom.Kilometerstand);
+    if (dist > 0) cons = sumBy(withKm.slice(1), (d) => num(d.custom.Liter)) / dist * 100; // Vollbetankung vorausgesetzt
+  }
+  return { n: f.length, liters, cost, ppl: liters && cost ? cost / liters : null, dist, cons };
+}
+const num1 = (n, d = 1) => (n == null || isNaN(n) ? '–' : n.toFixed(d).replace('.', ','));
 function statsCard(docs) {
   const m = moneyStats(docs);
   const cells = [[docs.length, 'Dokumente']];
+  const fs = fuelStats(docs);
+  if (fs) { cells.push([num1(fs.liters, 1) + ' l', `getankt (${fs.n}×)`], [fs.ppl ? num1(fs.ppl, 3) + ' €' : '–', 'Ø pro Liter']); if (fs.cons) cells.push([num1(fs.cons, 1) + ' l', 'Ø pro 100 km']); }
   if (m.payTotal) cells.push([eur(m.payTotal), 'Zahlungen'], [eur(m.payOpen), 'davon offen']);
   if (m.refTotal) cells.push([eur(m.refTotal), 'Erstattung beantragt'], [eur(m.refGot), 'erstattet'], [eur(m.refOpen), 'ausstehend']);
   if (m.crTotal) cells.push([eur(m.crTotal), 'Gutschriften'], [eur(m.crGot), 'erhalten']);
@@ -1430,7 +1487,7 @@ function applyAuto(o) {
   const ar = areaById(f.areaId);
   if (ar && ar.area.useYears) set('year', o.year ? String(o.year) : '');
   if (o.amount != null) {
-    if (!F.touched.has('mode') && (f.mode === 'none' || F.auto.has('mode')) && o.mode) { f.mode = o.mode; F.auto.add('mode'); if (!f.status) f.status = STATUS[o.mode][0][0]; }
+    if (!F.touched.has('mode') && (f.mode === 'none' || F.auto.has('mode')) && o.mode) { f.mode = o.mode; F.auto.add('mode'); if (!f.status || F.auto.has('status')) { f.status = o.paid && o.mode === 'pay' ? 'bezahlt' : STATUS[o.mode][0][0]; F.auto.add('status'); if (o.paid && !f.doneDate) f.doneDate = o.date || today(); } }
     set('amount', amtStr(o.amount));
   }
   if (o.due && can('due')) { f.due = o.due; F.auto.add('due'); f.dueNote = o.dueNote || ''; F.ocrAuto = true; }
@@ -1438,8 +1495,14 @@ function applyAuto(o) {
   if (o.installments && !F.touched.has('installments') && (!f.installments.length || F.auto.has('installments'))) {
     f.installments = o.installments.map((i) => ({ date: i.date, amount: amtStr(i.amount), paid: false })); F.auto.add('installments'); F.ocrAuto = true;
   }
+  if (o.fuel) {
+    const ar2 = areaById(f.areaId);
+    if (ar2 && (ar2.area.fields || []).some((x) => x.name === 'Liter') && o.fuel.liters != null && !F.touched.has('cf:Liter') && !f.custom.Liter) { f.custom.Liter = amtStr(o.fuel.liters); F.auto.add('cf:Liter'); }
+    if (o.fuel.type && !f.note && !F.touched.has('note')) f.note = [o.fuel.type, o.fuel.liters != null ? amtStr(o.fuel.liters) + ' l' : '', o.fuel.ppl ? o.fuel.ppl.toFixed(3).replace('.', ',') + ' €/l' : ''].filter(Boolean).join(' · ');
+  }
   if (can('title')) {
     let t = suggestTitle(f);
+    if (o.fuel) t = `Tanken ${o.date ? fmtDate(o.date).slice(0, 6) : ''}${f.sender ? ' – ' + f.sender : ''}`.replace('  ', ' ');
     if (o.apptDate && (!o.kind || o.kind === 'dok')) t = `Termin ${fmtDate(o.apptDate).slice(0, 6)}${f.sender ? ' – ' + f.sender : ''}`;
     if (t) { f.title = t; F.auto.add('title'); }
   }
@@ -1523,7 +1586,7 @@ function formInner() {
       <div class="grid2">${fld('Kosten (€)', inp('cCost', f.cCost, 'inputmode="decimal" placeholder="0,00"'))}${fld('Intervall', sel('cInterval', Object.entries(INTERVAL).map(([k, v]) => [k, v[0]]), f.cInterval))}</div></div>`;
   }
   const cfId = (n) => 'dl-cf-' + n.replace(/[^\w]/g, '_');
-  const custom = a && a.fields && a.fields.length ? a.fields.map((cf) => fld(esc(cf.name), `<input class="inp" data-f="cf:${esc(cf.name)}" value="${esc(f.custom[cf.name] || '')}" ${cf.type === 'date' ? 'type="date"' : cf.type === 'number' ? 'inputmode="decimal"' : `list="${cfId(cf.name)}"`} autocomplete="off">${cf.type === 'text' ? dl(cfId(cf.name), suggestions('cf:' + cf.name)) : ''}`)).join('') : '';
+  const custom = a && a.fields && a.fields.length ? a.fields.map((cf) => fld(esc(cf.name), `<input class="inp ${F.auto.has('cf:' + cf.name) ? 'auto' : ''}" data-f="cf:${esc(cf.name)}" value="${esc(f.custom[cf.name] || '')}" ${cf.type === 'date' ? 'type="date"' : cf.type === 'number' ? 'inputmode="decimal"' : `list="${cfId(cf.name)}"`} autocomplete="off">${cf.type === 'text' ? dl(cfId(cf.name), suggestions('cf:' + cf.name)) : ''}`)).join('') : '';
   return `${suggCard}${autoBar}
   <div class="fcard"><h3>${icon('image')}Seiten</h3>
     <div class="pages">${pagesHtml}
@@ -1847,6 +1910,8 @@ function buildReport(year, scope) {
     <tfoot>${tr(['Summe', R(eur(m.refTotal)), R(eur(m.refGot))])}</tfoot></table>`;
   const pay = docs.filter((d) => d.mode === 'pay');
   if (pay.length) h += `<h4>Zahlungen</h4><table class="rt"><thead><tr><th>Posten</th><th class="r">Betrag</th></tr></thead><tbody>${pay.map((d) => tr([esc(d.title) + sub([fmtDate(d.date), areaName(d)].filter(Boolean).join(' · ')), R((eur(d.amount) || '–') + sub(statusLabel(d)))])).join('')}</tbody><tfoot>${tr(['Summe', R(eur(m.payTotal))])}</tfoot></table>`;
+  const fs = fuelStats(docs);
+  if (fs) h += `<h4>Tanken ${year}</h4><table class="rt"><tbody>${[['Tankvorgänge', fs.n], ['Liter gesamt', num1(fs.liters, 2) + ' l'], ['Kosten gesamt', eur(fs.cost)], ['Ø Preis pro Liter', fs.ppl ? num1(fs.ppl, 3) + ' €' : '–'], ['Gefahrene Kilometer', fs.dist ? Math.round(fs.dist).toLocaleString('de-DE') + ' km' : '–'], ['Ø Verbrauch', fs.cons ? num1(fs.cons, 1) + ' l/100 km' : '–']].map(([k, v]) => tr([k, R(v)])).join('')}</tbody></table>${fs.cons ? '' : '<p class="rnote">Für den Verbrauch bei den Tankbelegen den Kilometerstand eintragen (mindestens zwei Belege, jeweils vollgetankt).</p>'}`;
   const instDocs = docs.filter((d) => (d.installments || []).length);
   if (instDocs.length) h += `<h4>Zahltermine / Raten</h4><table class="rt"><thead><tr><th>Termin</th><th class="r">Betrag</th></tr></thead><tbody>${instDocs.flatMap((d) => d.installments.map((it) => ({ d, it }))).sort((a, b) => a.it.date.localeCompare(b.it.date)).map(({ d, it }) => tr([fmtDate(it.date) + sub(esc(d.title) + ' · ' + (it.paid ? 'bezahlt' : 'offen')), R(eur(it.amount) || '–')])).join('')}</tbody><tfoot>${tr(['Summe (offen ' + eur(m.instOpen) + ')', R(eur(m.instTotal))])}</tfoot></table>`;
   const appts = S.docs.filter((d) => sc.test(d) && d.apptDate && d.apptDate.startsWith(String(year))).sort((a, b) => (a.apptDate + a.apptTime).localeCompare(b.apptDate + b.apptTime));
@@ -2443,6 +2508,7 @@ async function boot() {
   catch (e) { $('#app').innerHTML = `<div class="section" style="padding-top:60px"><div class="card pad"><b>Speicher nicht verfügbar</b><p class="small muted">Diese Umgebung erlaubt keinen lokalen Speicher. Bitte die App über Chrome öffnen.</p></div></div>`; return; }
   S.structure = (await DB.get('kv', 'structure')) || null;
   if (!S.structure) { S.structure = seedStructure(); await saveStructure(); }
+  await migrateStructure();
   S.sugg = (await DB.get('kv', 'sugg')) || {};
   S.settings = (await DB.get('kv', 'settings')) || {};
   S.learn = (await DB.get('kv', 'learn')) || { s: {}, w: {}, n: {} };

@@ -1,6 +1,6 @@
 /* Sammelmappe – persönliche Dokumentenablage (läuft vollständig auf dem Gerät) */
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 
 /* =========================================================================
    Hilfsfunktionen
@@ -141,7 +141,7 @@ const FUEL_FIELDS = [{ name: 'Liter', type: 'number' }, { name: 'Kilometerstand'
 const FUEL_BRANDS = [['aral', 'Aral'], ['shell', 'Shell'], ['esso', 'Esso'], ['totalenergies', 'TotalEnergies'], ['total', 'TotalEnergies'], ['jet', 'JET'], ['star', 'star'], ['agip', 'Agip'], ['eni', 'Eni'], ['avia', 'AVIA'], ['hem', 'HEM'], ['orlen', 'ORLEN'], ['bft', 'BFT'], ['raiffeisen', 'Raiffeisen'], ['westfalen', 'Westfalen'], ['omv', 'OMV'], ['q1', 'Q1'], ['tamoil', 'Tamoil'], ['oil!', 'OIL!']];
 const PRESET = [
   { name: 'Steuern & Finanzen', color: 'blue', icon: 'landmark', areas: [
-    { name: 'Finanzamt', icon: 'landmark', kw: 'finanzamt, steuernummer, einkommensteuer, steuerbescheid, veranlagung, elster, steuer-id, identifikationsnummer, solidaritätszuschlag, kirchensteuer',
+    { key: 'finanzamt', name: 'Finanzamt', icon: 'landmark', kw: 'finanzamt, steuernummer, einkommensteuer, steuerbescheid, veranlagung, elster, steuer-id, identifikationsnummer, solidaritätszuschlag, kirchensteuer',
       senders: 'Finanzamt', subs: [
         ['Steuerbescheide', 'bescheid für, einkommensteuerbescheid, bescheid über einkommensteuer, festsetzung, festgesetzt, erstattung', 'Einkommensteuerbescheid'],
         ['Steuererklärung', 'steuererklärung, übermittlungsprotokoll, elster, anlage n', 'Steuererklärung'],
@@ -151,7 +151,7 @@ const PRESET = [
         ['Sonderausgaben & Spenden', 'zuwendungsbestätigung, spende, spendenquittung, mitgliedsbeitrag', 'Spendenquittung'],
         ['Haushaltsnahe Dienste & Handwerker', 'handwerkerleistung, haushaltsnahe, arbeitskosten, lohnanteil, § 35a', 'Handwerkerrechnung'],
       ] },
-    { name: 'Besoldung & Dienstherr', icon: 'briefcase', kw: 'bezügemitteilung, besoldung, bezüge, dienstherr, personalnummer, erfahrungsstufe, beamter, beamtin, ernennung, besoldungsgruppe, dienstbezüge',
+    { key: 'income-beamter', name: 'Besoldung & Dienstherr', icon: 'briefcase', kw: 'bezügemitteilung, besoldung, bezüge, dienstherr, personalnummer, erfahrungsstufe, beamter, beamtin, ernennung, besoldungsgruppe, dienstbezüge',
       senders: 'Bezügestelle, Personalstelle, Dienststelle', subs: [
         ['Bezügemitteilungen', 'bezügemitteilung, mitteilung über die bezüge, abrechnung der bezüge, gehaltsmitteilung', 'Bezügemitteilung', true],
         ['Lohnsteuerbescheinigung', 'lohnsteuerbescheinigung, ausdruck der elektronischen lohnsteuerbescheinigung', 'Lohnsteuerbescheinigung'],
@@ -171,10 +171,10 @@ const PRESET = [
       ] },
   ] },
   { name: 'Gesundheit & Vorsorge', color: 'mint', icon: 'heart', areas: [
-    { name: 'Krankenkasse & Beihilfe', icon: 'heart', kw: 'aok, krankenkasse, krankenversicherung, versichertennummer, beihilfe, pflegeversicherung, bonusprogramm, gesundheitskarte',
+    { key: 'health', name: 'Krankenkasse & Beihilfe', icon: 'heart', kw: 'aok, krankenkasse, krankenversicherung, versichertennummer, beihilfe, pflegeversicherung, bonusprogramm, gesundheitskarte',
       senders: 'AOK PLUS, Beihilfestelle', subs: [
         ['Beitragsbescheide', 'beitragsbescheid, beitragssatz, zusatzbeitrag, beitragsbemessung, beitrag', 'Beitragsbescheid'],
-        ['Beihilfe-Bescheide', 'beihilfe, pauschale beihilfe, beihilfebescheid, beihilfeantrag', 'Beihilfebescheid'],
+        ['Beihilfe-Bescheide', 'beihilfe, pauschale beihilfe, beihilfebescheid, beihilfeantrag', 'Beihilfebescheid', false, 'beihilfe'],
         ['Arzt- & Zahnarztrechnungen', 'arztrechnung, liquidation, zahnarzt, goä, goz, privatrechnung, igel', 'Arztrechnung'],
         ['Erstattungen & Anträge', 'erstattung, kostenübernahme, heil- und kostenplan, kostenerstattung, antrag', 'Erstattungsantrag'],
         ['Bonusprogramm', 'bonusprogramm, bonus, prämie, gesundheitskurs', 'Bonusprogramm'],
@@ -189,10 +189,10 @@ const PRESET = [
         ['Therapie', 'physiotherapie, krankengymnastik, ergotherapie, massage, logopädie, osteopath', 'Termin Therapie'],
         ['Sonstige Termine', '', 'Termin'],
       ] },
-    { name: 'Rente & Altersvorsorge', icon: 'sprout', kw: 'rentenversicherung, renteninformation, rentenauskunft, versorgungsauskunft, ruhegehalt, versorgung, riester, rürup, altersvorsorge, versicherungsverlauf',
+    { key: 'altersvorsorge', name: 'Rente & Altersvorsorge', icon: 'sprout', kw: 'rentenversicherung, renteninformation, rentenauskunft, versorgungsauskunft, ruhegehalt, versorgung, riester, rürup, altersvorsorge, versicherungsverlauf',
       senders: 'Deutsche Rentenversicherung Bund, Deutsche Rentenversicherung, Versorgungsstelle', subs: [
         ['Renteninformation & Rentenauskunft', 'renteninformation, rentenauskunft', 'Renteninformation'],
-        ['Versorgungsauskunft (Beamte)', 'versorgungsauskunft, ruhegehalt, ruhegehaltfähig, versorgungsbezüge', 'Versorgungsauskunft'],
+        ['Versorgungsauskunft (Beamte)', 'versorgungsauskunft, ruhegehalt, ruhegehaltfähig, versorgungsbezüge', 'Versorgungsauskunft', false, 'versorgungsauskunft'],
         ['Versicherungsverlauf & Kontenklärung', 'versicherungsverlauf, kontenklärung, versicherungskonto, nachversicherung', 'Versicherungsverlauf'],
         ['Private Vorsorge', 'riester, rürup, private rentenversicherung, betriebliche altersversorgung, standmitteilung, vertragsstand', 'Standmitteilung'],
         ['Zulagen & Bescheinigungen', 'zulage, zulagenantrag, altersvorsorgezulage, bescheinigung nach § 92', 'Zulagenbescheid'],
@@ -283,19 +283,121 @@ const NOTICE = { '': '–', '0': 'jederzeit / keine', '2w': '2 Wochen', '1m': '1
 const INTERVAL = { m: ['monatlich', 1], q: ['vierteljährlich', 3], h: ['halbjährlich', 6], y: ['jährlich', 12], once: ['einmalig', 0] };
 const SUGG_LABEL = { title: 'Titel', sender: 'Absender', ref: 'Aktenzeichen / Nummer', tag: 'Schlagwörter' };
 
+const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+const buildSub = ([name, kw, t, monthly, key]) => ({ id: sid(), name, keywords: splitList(kw), t: t || '', monthly: !!monthly, key: key || '' });
+function buildArea(a) {
+  return { id: sid(), key: a.key || '', name: a.name, icon: a.icon, useYears: !a.noYears, retainMonths: a.retain || 0, appt: !!a.appt,
+    keywords: splitList(a.kw), senders: splitList(a.senders), fields: clone(a.fields || []), subs: a.subs.map(buildSub) };
+}
 function seedStructure() {
-  const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
-  return {
-    v: 2,
-    groups: PRESET.map((g) => ({
-      id: sid(), name: g.name, color: g.color, icon: g.icon,
-      areas: g.areas.map((a) => ({
-        id: sid(), name: a.name, icon: a.icon, useYears: !a.noYears, retainMonths: a.retain || 0, appt: !!a.appt,
-        keywords: splitList(a.kw), senders: splitList(a.senders), fields: clone(a.fields || []),
-        subs: a.subs.map(([name, kw, t, monthly]) => ({ id: sid(), name, keywords: splitList(kw), t: t || '', monthly: !!monthly })),
-      })),
-    })),
-  };
+  return { v: 3, groups: PRESET.map((g) => ({ id: sid(), name: g.name, color: g.color, icon: g.icon, areas: g.areas.map(buildArea) })) };
+}
+
+/* =========================================================================
+   Lebenssituation (Profile): passende Bereiche, alte bleiben als Archiv
+   ========================================================================= */
+const PROFILES = {
+  beamter: { label: 'Verbeamtet', icon: 'landmark', desc: 'Besoldung, Beihilfe, Versorgungsauskunft' },
+  angestellt: { label: 'Angestellt', icon: 'briefcase', desc: 'Gehaltsabrechnung, Arbeitsvertrag, Sozialversicherung' },
+  selbst: { label: 'Selbstständig', icon: 'receipt', desc: 'Eigene Rechnungen, Umsatzsteuer, Gewerbe' },
+  rente: { label: 'In Rente', icon: 'sprout', desc: 'Rentenbescheide, Rentenanpassung, Krankenversicherung der Rentner' },
+  pension: { label: 'Im Ruhestand (Pension)', icon: 'sun', desc: 'Versorgungsbezüge, Beihilfe' },
+};
+const INCOME_AREAS = {
+  angestellt: { key: 'income-angestellt', name: 'Gehalt & Arbeitgeber', icon: 'briefcase', kw: 'gehaltsabrechnung, entgeltabrechnung, lohnabrechnung, verdienstabrechnung, arbeitgeber, arbeitsvertrag, personalabteilung, sozialversicherung, bruttoentgelt, lohnsteuerbescheinigung',
+    senders: 'Arbeitgeber, Personalabteilung', subs: [
+      ['Gehaltsabrechnungen', 'gehaltsabrechnung, entgeltabrechnung, lohnabrechnung, verdienstabrechnung, abrechnung der brutto', 'Gehaltsabrechnung', true],
+      ['Lohnsteuerbescheinigung', 'lohnsteuerbescheinigung, ausdruck der elektronischen lohnsteuerbescheinigung', 'Lohnsteuerbescheinigung'],
+      ['Arbeitsvertrag & Änderungen', 'arbeitsvertrag, änderungsvertrag, zusatzvereinbarung, gehaltserhöhung, befristung', 'Arbeitsvertrag'],
+      ['Sozialversicherung', 'meldebescheinigung zur sozialversicherung, sozialversicherungsausweis, sozialversicherungsnummer', 'Meldebescheinigung Sozialversicherung'],
+      ['Bescheinigungen & Zeugnisse', 'arbeitgeberbescheinigung, verdienstbescheinigung, arbeitsbescheinigung, zwischenzeugnis', 'Arbeitgeberbescheinigung'],
+      ['Reisekosten & Spesen', 'reisekosten, spesen, dienstreise, fahrtkostenerstattung', 'Reisekostenabrechnung'],
+    ] },
+  selbst: { key: 'income-selbst', name: 'Selbstständigkeit', icon: 'receipt', kw: 'umsatzsteuer, umsatzsteuer-voranmeldung, gewerbe, gewerbeanmeldung, ihk, handwerkskammer, kleinunternehmer, ust-idnr, betriebsausgaben, honorar',
+    senders: 'IHK, Handwerkskammer, Gewerbeamt', subs: [
+      ['Ausgangsrechnungen', 'rechnung an, honorarrechnung, leistungszeitraum, zahlbar an', 'Ausgangsrechnung'],
+      ['Eingangsrechnungen & Belege', 'rechnung, quittung, beleg, betriebsausgabe', 'Betriebsausgabe'],
+      ['Umsatzsteuer', 'umsatzsteuer-voranmeldung, umsatzsteuererklärung, vorsteuer, umsatzsteuerbescheid', 'Umsatzsteuer'],
+      ['Gewerbe & Kammer', 'gewerbeanmeldung, gewerbesteuer, ihk-beitrag, handwerkskammer, kammerbeitrag', 'Gewerbe'],
+      ['Buchhaltung & Gewinnermittlung', 'einnahmen-überschuss-rechnung, eür, gewinnermittlung, jahresabschluss, buchhaltung, steuerberater', 'Gewinnermittlung'],
+      ['Kundenverträge & Aufträge', 'auftrag, angebot, auftragsbestätigung, rahmenvertrag', 'Auftrag'],
+    ] },
+  rente: { key: 'income-rente', name: 'Rente', icon: 'sprout', kw: 'rentenbescheid, rentenanpassung, rentenbezug, rentenzahlung, renten service, rentenversicherung, rentnerin, rentner, krankenversicherung der rentner, rentenbezugsmitteilung',
+    senders: 'Deutsche Rentenversicherung, Renten Service der Deutschen Post', subs: [
+      ['Rentenbescheide', 'rentenbescheid, bescheid über, rente wegen alters, altersrente, witwenrente, hinterbliebenenrente', 'Rentenbescheid'],
+      ['Rentenanpassung', 'rentenanpassung, anpassung der rente, mitteilung über die anpassung', 'Rentenanpassung'],
+      ['Rentenbezugsmitteilung (Steuer)', 'rentenbezugsmitteilung, mitteilung nach § 22a, bescheinigung für das finanzamt', 'Rentenbezugsmitteilung'],
+      ['Betriebs- & Zusatzrenten', 'betriebsrente, zusatzversorgung, vbl, betriebliche altersversorgung, zusatzrente', 'Betriebsrente'],
+      ['Kranken- & Pflegeversicherung der Rentner', 'krankenversicherung der rentner, kvdr, beitragszuschuss, pflegeversicherung', 'KVdR'],
+    ] },
+  pension: { key: 'income-pension', name: 'Versorgung & Pension', icon: 'sun', kw: 'versorgungsbezüge, ruhegehalt, versorgungsempfänger, festsetzung der versorgungsbezüge, ruhestand, pension, versorgungsstelle',
+    senders: 'Versorgungsstelle, Bezügestelle', subs: [
+      ['Mitteilungen Versorgungsbezüge', 'mitteilung über die versorgungsbezüge, bezügemitteilung, versorgungsbezüge', 'Mitteilung Versorgungsbezüge', true],
+      ['Festsetzung Ruhegehalt', 'festsetzung, ruhegehalt, ruhegehaltssatz, ruhegehaltfähige dienstzeit', 'Festsetzung Ruhegehalt'],
+      ['Lohnsteuerbescheinigung', 'lohnsteuerbescheinigung, ausdruck der elektronischen lohnsteuerbescheinigung', 'Lohnsteuerbescheinigung'],
+      ['Anpassungen & Änderungen', 'anpassung der versorgungsbezüge, änderungsmitteilung, familienzuschlag', 'Anpassung Versorgungsbezüge'],
+    ] },
+};
+const BEIHILFE_PROFILES = ['beamter', 'pension'];
+const WORK_PROFILES = ['beamter', 'angestellt', 'selbst'];
+const allAreas = () => groups().flatMap((g) => g.areas.map((a) => ({ area: a, group: g })));
+const areaByKey = (k) => allAreas().find((x) => x.area.key === k) || null;
+const profileLabel = (list) => (list || []).map((p) => PROFILES[p] ? PROFILES[p].label : p).join(' + ');
+function profilePlan(list) { // Vorschau, was ein Wechsel bewirkt
+  const add = [], archive = [], remove = [], reactivate = [];
+  for (const p of list) { const ex = areaByKey('income-' + p); if (!ex) add.push(p === 'beamter' ? 'Besoldung & Dienstherr' : INCOME_AREAS[p].name); else if (ex.area.archived) reactivate.push(ex.area.name); }
+  for (const { area } of allAreas()) {
+    if (!area.key || !area.key.startsWith('income-') || area.archived) continue;
+    if (list.includes(area.key.slice(7))) continue;
+    const n = docsOfArea(area.id).length; if (n) archive.push(`${area.name} (${nDok(n)})`); else remove.push(area.name);
+  }
+  return { add, archive, remove, reactivate };
+}
+async function applyProfiles(list) {
+  const st = S.structure; const old = st.profiles || [];
+  const since = (st.profileSince ||= {});
+  // 1) Einkommens-Bereiche
+  for (const g of groups()) {
+    for (const a of [...g.areas]) {
+      if (!a.key || !a.key.startsWith('income-')) continue;
+      const p = a.key.slice(7);
+      if (list.includes(p)) { if (a.archived) { a.archived = false; delete a.archivedInfo; } continue; }
+      if (a.archived) continue;
+      if (docsOfArea(a.id).length) { a.archived = true; a.archivedInfo = `${PROFILES[p] ? PROFILES[p].label : p} · bis ${today().slice(5, 7)}/${today().slice(0, 4)}`; }
+      else g.areas = g.areas.filter((x) => x.id !== a.id);
+    }
+  }
+  const fin = areaByKey('finanzamt'); const tg = fin ? fin.group : groups()[0];
+  for (const p of list) {
+    if (areaByKey('income-' + p)) continue;
+    const def = p === 'beamter' ? PRESET.flatMap((g) => g.areas).find((a) => a.key === 'income-beamter') : INCOME_AREAS[p];
+    const idx = fin && fin.group === tg ? tg.areas.indexOf(fin.area) + 1 : tg.areas.length;
+    tg.areas.splice(idx, 0, buildArea(def));
+  }
+  for (const p of list) if (!old.includes(p)) since[p] = today();
+  // 2) Krankenversicherung (mit / ohne Beihilfe)
+  const beih = list.some((p) => BEIHILFE_PROFILES.includes(p));
+  const h = areaByKey('health');
+  if (h) {
+    const a = h.area;
+    if (['Krankenkasse & Beihilfe', 'Krankenkasse'].includes(a.name)) a.name = beih ? 'Krankenkasse & Beihilfe' : 'Krankenkasse';
+    const sb = a.subs.find((x) => x.key === 'beihilfe');
+    if (beih && !sb) a.subs.splice(1, 0, buildSub(['Beihilfe-Bescheide', 'beihilfe, pauschale beihilfe, beihilfebescheid, beihilfeantrag', 'Beihilfebescheid', false, 'beihilfe']));
+    if (!beih && sb && !docsOfArea(a.id).some((d) => d.subId === sb.id)) a.subs = a.subs.filter((x) => x !== sb);
+    a.senders = a.senders.filter((x) => x !== 'Beihilfestelle'); if (beih) a.senders.push('Beihilfestelle');
+  }
+  // 3) Altersvorsorge
+  const av = areaByKey('altersvorsorge');
+  if (av) {
+    const a = av.area; const retired = list.length && !list.some((p) => WORK_PROFILES.includes(p));
+    if (['Rente & Altersvorsorge', 'Altersvorsorge'].includes(a.name)) a.name = retired ? 'Altersvorsorge' : 'Rente & Altersvorsorge';
+    const sv = a.subs.find((x) => x.key === 'versorgungsauskunft');
+    if (list.includes('beamter') && !sv) a.subs.splice(1, 0, buildSub(['Versorgungsauskunft (Beamte)', 'versorgungsauskunft, ruhegehalt, ruhegehaltfähig, versorgungsbezüge', 'Versorgungsauskunft', false, 'versorgungsauskunft']));
+    if (!list.includes('beamter') && sv && !docsOfArea(a.id).some((d) => d.subId === sv.id)) a.subs = a.subs.filter((x) => x !== sv);
+  }
+  st.profiles = [...list];
+  (st.profileLog ||= []).push({ date: today(), profiles: [...list] });
+  await saveStructure();
 }
 
 /* Ergänzungen für bereits eingerichtete Apps (eigene Änderungen bleiben erhalten) */
@@ -310,6 +412,14 @@ async function migrateStructure() {
       break;
     }
     st.v = 2; changed = true;
+  }
+  if ((st.v || 1) < 3) {
+    const map = { 'Finanzamt': 'finanzamt', 'Besoldung & Dienstherr': 'income-beamter', 'Krankenkasse & Beihilfe': 'health', 'Krankenkasse': 'health', 'Rente & Altersvorsorge': 'altersvorsorge', 'Altersvorsorge': 'altersvorsorge' };
+    for (const g of st.groups) for (const a of g.areas) {
+      if (!a.key && map[a.name] && !st.groups.some((g2) => g2.areas.some((x) => x.key === map[a.name]))) a.key = map[a.name];
+      for (const sb of a.subs) { if (!sb.key && sb.name === 'Beihilfe-Bescheide') sb.key = 'beihilfe'; if (!sb.key && sb.name === 'Versorgungsauskunft (Beamte)') sb.key = 'versorgungsauskunft'; }
+    }
+    st.v = 3; changed = true;
   }
   if (changed) await saveStructure();
 }
@@ -872,6 +982,7 @@ function analyzeText(text) {
   if (out.apptDate) for (const g of groups()) for (const a of g.areas) if (a.appt && (areaSc[a.id] || 0) > 0) { areaSc[a.id] += 6; reasons[a.id] = ['Termin erkannt', ...(reasons[a.id] || [])]; }
   const bestSub = (aid) => { const a = areaById(aid).area; let b = null, bv = 0; for (const s of a.subs) { const v = subSc[aid + '|' + s.id] || 0; if (v > bv) { bv = v; b = s.id; } } return b; };
   for (const g of groups()) for (const a of g.areas) { const b = bestSub(a.id); if (b) out.subByArea[a.id] = b; }
+  for (const aid of Object.keys(areaSc)) { const x = areaById(aid); if (x && x.area.archived) areaSc[aid] *= 0.6; }
   const ranked = Object.entries(areaSc).filter(([aid, v]) => v >= 2 && areaById(aid)).sort((a, b) => b[1] - a[1]).slice(0, 3);
   const total = ranked.reduce((s, x) => s + x[1], 0);
   for (const [aid, v] of ranked) out.candidates.push({ areaId: aid, subId: out.subByArea[aid] || null, conf: v / total, reasons: [...new Set(reasons[aid] || [])].slice(0, 2) });
@@ -1008,10 +1119,11 @@ function setTabs(active) {
 async function render() {
   closeSheet(true); freeViewURLs();
   const { parts, q } = parseRoute();
-  const app = $('#app'); let html = ''; let tab = ''; let after = null; let form = false;
+  const app = $('#app'); let html = ''; let tab = ''; let after = null; let form = false; let welcome = false;
   const [p0, p1, p2, p3] = parts;
   try {
-    if (!p0) { html = viewHome(); tab = 'home'; }
+    if (!S.structure.profiles && p0 !== 'structure') { html = viewWelcome(); welcome = true; }
+    else if (!p0) { html = viewHome(); tab = 'home'; }
     else if (p0 === 'g') html = viewGroup(p1);
     else if (p0 === 'a' && p2 === 'y') html = viewYear(p1, +p3);
     else if (p0 === 'a' && p2 === 's') html = viewSub(p1, p3);
@@ -1037,7 +1149,7 @@ async function render() {
     console.error(e);
     html = topbar('Fehler') + `<div class="section"><div class="card pad">Diese Seite konnte nicht geladen werden.<br><span class="small muted">${esc(e.message)}</span></div></div>`;
   }
-  document.body.classList.toggle('formmode', form);
+  document.body.classList.toggle('formmode', form || welcome);
   app.innerHTML = html;
   setTabs(tab);
   if (form) window.scrollTo(0, 0); else if (p0 !== 'search') window.scrollTo(0, scrollMemory.get(location.hash) || 0);
@@ -1114,12 +1226,44 @@ function viewHome() {
     ${groups().map((g) => {
       const docs = S.docs.filter((d) => g.areas.some((a) => a.id === d.areaId)); const op = docs.filter(isOpen).length;
       return `<a class="gcard" href="#/g/${g.id}" style="${cvars(g.color)}"><div class="gi">${icon(g.icon)}</div>
-        <div class="gt"><div class="gn">${esc(g.name)}</div><div class="gs">${esc(g.areas.map((a) => a.name).join(' · ') || 'Noch keine Bereiche')}</div></div>
+        <div class="gt"><div class="gn">${esc(g.name)}</div><div class="gs">${esc(g.areas.filter((a) => !a.archived).map((a) => a.name).join(' · ') || 'Noch keine Bereiche')}</div></div>
         ${op ? `<span class="cnt warn">${op} offen</span>` : docs.length ? `<span class="cnt">${docs.length}</span>` : ''}<div class="gside">${icon('chevR')}</div></a>`;
     }).join('')}
     <button class="addcard" data-act="addGroup">${icon('plus')}Hauptbereich hinzufügen</button>
     ${recent.length ? `<div class="sec-h"><span>Zuletzt hinzugefügt</span><a href="#/search">Alle</a></div>${docList(recent, { showArea: true })}` : ''}
   </div>`;
+}
+let profSel = null;
+function profileCards(sel) {
+  return Object.entries(PROFILES).map(([k, p]) => `<button class="opt prof ${sel.has(k) ? 'on' : ''}" data-act="toggleProf" data-p="${k}"><div class="ics">${icon(p.icon)}</div><div style="flex:1"><b>${esc(p.label)}</b><small>${esc(p.desc)}</small></div><span class="ck">${icon('check')}</span></button>`).join('');
+}
+function viewWelcome() {
+  if (!profSel) profSel = new Set(S.docs.length && areaByKey('income-beamter') ? ['beamter'] : []);
+  return `<section class="hero"><div class="hero-top"><div class="logo">${icon('folderFill')}</div><div><h1>Willkommen</h1><p>Sammelmappe einrichten</p></div></div></section>
+  <div class="section"><div class="sec-h"><span>Was trifft auf dich zu?</span></div>
+    <p class="small muted" style="margin:-4px 2px 12px">Mehrfachauswahl möglich, z. B. angestellt und nebenbei selbstständig. Die App richtet passende Bereiche ein (z. B. Gehalt, Besoldung oder Rente). Änderbar jederzeit unter Mehr → Lebenssituation.</p>
+    <div id="profcards">${profileCards(profSel)}</div>
+    <button class="btn primary block" data-act="welcomeDone" ${profSel.size ? '' : 'disabled'} style="margin-top:6px">${icon('check')}Weiter</button>
+    <button class="btn block" data-act="restore" style="margin-top:10px">${icon('upload')}Stattdessen Backup wiederherstellen</button></div>`;
+}
+function openProfileSheet() {
+  const cur = new Set(S.structure.profiles || []); const sel = new Set(cur);
+  const sh = openSheet(`<h2>Lebenssituation</h2><p>Mehrfachauswahl möglich. Bereiche der bisherigen Situation, in denen schon Dokumente liegen, bleiben als <b>Archiv</b> mit allen Dokumenten erhalten.</p>
+    <div id="profcards">${profileCards(sel)}</div><div id="profplan" class="small muted" style="margin:6px 2px 0"></div>
+    <div class="sheet-actions"><button class="btn" data-x="cancel">Abbrechen</button><button class="btn primary" data-x="ok">Übernehmen</button></div>`);
+  const upd = () => {
+    $('#profcards', sh).innerHTML = profileCards(sel);
+    const pl = profilePlan([...sel]); const parts = [];
+    if (pl.add.length) parts.push(`<b>Neu:</b> ${esc(pl.add.join(', '))}`);
+    if (pl.reactivate.length) parts.push(`<b>Wieder aktiv:</b> ${esc(pl.reactivate.join(', '))}`);
+    if (pl.archive.length) parts.push(`<b>Ins Archiv (bleibt erhalten):</b> ${esc(pl.archive.join(', '))}`);
+    if (pl.remove.length) parts.push(`<b>Entfällt (leer):</b> ${esc(pl.remove.join(', '))}`);
+    $('#profplan', sh).innerHTML = parts.join('<br>'); $('[data-x="ok"]', sh).disabled = !sel.size;
+  };
+  sh.addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; e.stopPropagation(); e.preventDefault(); const k = b.dataset.p; if (sel.has(k)) sel.delete(k); else sel.add(k); upd(); }, true);
+  $('[data-x="cancel"]', sh).onclick = () => closeSheet(true);
+  $('[data-x="ok"]', sh).onclick = async () => { closeSheet(true); await applyProfiles([...sel]); toast('Lebenssituation: ' + profileLabel([...sel])); render(); };
+  upd();
 }
 function needsBackup() {
   const ch = S.settings.changes || 0; const iv = S.settings.backupDays ?? 14;
@@ -1129,20 +1273,22 @@ function needsBackup() {
 }
 
 /* ---------- Hauptbereich ---------- */
+function areaCard(a) {
+  const docs = docsOfArea(a.id); const op = docs.filter(isOpen).length;
+  const yrs = [...new Set(docs.map(docYear).filter(Boolean))].sort((x, y) => y - x);
+  return `<a class="acard ${a.archived ? 'arch' : ''}" href="#/a/${a.id}"><div class="ics">${icon(a.archived ? 'archive' : a.icon)}</div><div class="at"><div class="an">${esc(a.name)}</div>
+    <div class="as">${a.archived ? esc('Archiv: ' + (a.archivedInfo || 'frühere Lebenssituation')) + ' · ' : ''}${nDok(docs.length)}${!a.archived && a.useYears && yrs.length ? ' · ' + yrs.slice(0, 3).join(', ') + (yrs.length > 3 ? ' …' : '') : ''}${!a.useYears ? ' · ohne Jahresordner' : ''}</div></div>
+    ${op ? `<span class="pill warn">${op} offen</span>` : ''}${icon('chevR', 'chev')}</a>`;
+}
 function viewGroup(gid) {
   const g = groupById(gid); if (!g) return notFound();
   const all = S.docs.filter((d) => g.areas.some((a) => a.id === d.areaId));
   return topbar(g.name, { ic: g.icon, col: g.color, sub: `${g.areas.length} Bereich${g.areas.length === 1 ? '' : 'e'} · ${nDok(all.length)}${all.filter(isOpen).length ? ' · ' + all.filter(isOpen).length + ' offen' : ''}`, actions: `<button class="iconbtn" data-act="editGroup" data-g="${g.id}" aria-label="Bearbeiten">${icon('edit')}</button>` }) +
   `<div class="section" style="${cvars(g.color)}">
     <div class="sec-h"><span>Bereiche</span></div>
-    ${g.areas.map((a) => {
-      const docs = docsOfArea(a.id); const op = docs.filter(isOpen).length;
-      const yrs = [...new Set(docs.map(docYear).filter(Boolean))].sort((x, y) => y - x);
-      return `<a class="acard" href="#/a/${a.id}"><div class="ics">${icon(a.icon)}</div><div class="at"><div class="an">${esc(a.name)}</div>
-        <div class="as">${nDok(docs.length)}${a.useYears && yrs.length ? ' · ' + yrs.slice(0, 3).join(', ') + (yrs.length > 3 ? ' …' : '') : ''}${!a.useYears ? ' · ohne Jahresordner' : ''}</div></div>
-        ${op ? `<span class="pill warn">${op} offen</span>` : ''}${icon('chevR', 'chev')}</a>`;
-    }).join('')}
+    ${g.areas.filter((a) => !a.archived).map(areaCard).join('')}
     <button class="addcard" data-act="addArea" data-g="${g.id}">${icon('plus')}Bereich hinzufügen</button>
+    ${g.areas.some((a) => a.archived) ? `<div class="sec-h"><span>Archiv · frühere Lebenssituation</span></div>${g.areas.filter((a) => a.archived).map(areaCard).join('')}` : ''}
     ${all.length ? `<div class="sec-h"><span>Jahresübersichten</span></div><div class="hscroll">${[...new Set(all.map(docYear).filter(Boolean))].sort((a, b) => b - a).map((y) => `<a class="chip" href="#/report/${y}/g:${g.id}">${icon('chart')}${y}</a>`).join('') || '<span class="small muted">Keine Jahresdaten</span>'}</div>` : ''}
   </div>`;
 }
@@ -1157,7 +1303,8 @@ function viewArea(aid) {
   const { area: a, group: g } = ar; const docs = docsOfArea(a.id);
   const head = topbar(a.name, { ic: a.icon, col: g.color, sub: `${g.name} · ${nDok(docs.length)}${docs.filter(isOpen).length ? ' · ' + docs.filter(isOpen).length + ' offen' : ''}`, fallback: '#/g/' + g.id, actions: `<button class="iconbtn" data-act="go" data-h="#/structure/a/${a.id}" aria-label="Bearbeiten">${icon('edit')}</button>` });
   const ph = '';
-  const addBtn = `<button class="btn soft block" data-act="capture" data-area="${a.id}" style="margin-top:4px">${icon('plus')}Dokument in „${esc(a.name)}“ ablegen</button>${a.retainMonths ? `<p class="small muted" style="margin:10px 2px 0">${icon('clock', 'tiny')} Wird ${a.retainMonths} Monate nach Termin bzw. Datum automatisch aussortiert (Papierkorb). Einzelne Dokumente kannst du dauerhaft behalten.</p>` : ''}`;
+  const archNote = a.archived ? `<div class="banner" style="margin:4px 0 12px"><div class="bi">${icon('archive')}</div><div class="bt"><b>Archiv: ${esc(a.archivedInfo || 'frühere Lebenssituation')}</b>Alle Dokumente bleiben hier erhalten. Neue Dokumente kannst du weiterhin ablegen.</div></div>` : '';
+  const addBtn = archNote + `<button class="btn soft block" data-act="capture" data-area="${a.id}" style="margin-top:4px">${icon('plus')}Dokument in „${esc(a.name)}“ ablegen</button>${a.retainMonths ? `<p class="small muted" style="margin:10px 2px 0">${icon('clock', 'tiny')} Wird ${a.retainMonths} Monate nach Termin bzw. Datum automatisch aussortiert (Papierkorb). Einzelne Dokumente kannst du dauerhaft behalten.</p>` : ''}`;
   if (!a.useYears) {
     return head + ph + `<div class="section" style="${cvars(g.color)}">${addBtn}<div class="sec-h"><span>Unterpunkte</span><button data-act="addSub" data-a="${a.id}">+ Neu</button></div>${subSections(a, docs, true)}</div>`;
   }
@@ -1531,7 +1678,7 @@ function viewForm() {
 }
 function formInner() {
   const f = F.f; const ar = areaById(f.areaId); const a = ar ? ar.area : null;
-  let areaSel = `<select class="inp ${F.auto.has('areaId') ? 'auto' : ''}" data-f="areaId"><option value="">– Bereich wählen –</option>${groups().map((g) => `<optgroup label="${esc(g.name)}">${g.areas.map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}<option value="__new">+ Neuer Bereich …</option></select>`;
+  let areaSel = `<select class="inp ${F.auto.has('areaId') ? 'auto' : ''}" data-f="areaId"><option value="">– Bereich wählen –</option>${groups().map((g) => `<optgroup label="${esc(g.name)}">${g.areas.filter((x) => !x.archived).map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}${allAreas().some((x) => x.area.archived) ? `<optgroup label="Archiv (frühere Lebenssituation)">${allAreas().filter((x) => x.area.archived).map(({ area: x }) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''}<option value="__new">+ Neuer Bereich …</option></select>`;
   const subOpts = a ? [['', '– ohne –'], ...a.subs.map((s) => [s.id, s.name]), ['__new', '+ Neuer Unterpunkt …']] : [['', 'erst Bereich wählen']];
   const yrs = []; const cy = new Date().getFullYear(); for (let y = cy + 1; y >= cy - 15; y--) yrs.push(String(y));
   const senderPresets = [...(a ? a.senders : []), ...groups().flatMap((g) => g.areas.flatMap((x) => x.senders || []))];
@@ -1971,6 +2118,8 @@ function viewSettings() {
   const lb = S.settings.lastBackup;
   const th = S.settings.theme || 'dark';
   return topbar('Mehr', { back: false }) + `<div class="section">
+  <div class="sec-h"><span>Lebenssituation</span></div>
+  <div class="card"><button class="row tap" data-act="profile"><div class="ics">${icon('user')}</div><div class="rt"><div class="rn">${esc(profileLabel(S.structure.profiles) || 'Nicht festgelegt')}</div><div class="rs">Passt Bereiche an · alte Dokumente bleiben im Archiv</div></div>${icon('edit', 'chev')}</button></div>
   <div class="sec-h"><span>Darstellung</span></div>
   <div class="card pad"><div class="seg" style="margin:0">${[['dark', 'Dunkel'], ['light', 'Hell'], ['system', 'Wie System']].map(([k, l]) => `<button class="${k === th ? 'on' : ''}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div></div>
   <div class="sec-h"><span>Datensicherung</span></div>
@@ -2140,7 +2289,7 @@ function viewStructure() {
   ${groups().map((g, gi) => `<div class="card" style="${cvars(g.color)}">
     <div class="row" style="background:var(--c-bg)"><div class="ics" style="background:var(--gi)">${icon(g.icon)}</div><div class="rt"><div class="rn">${esc(g.name)}</div><div class="rs">Hauptbereich · ${g.areas.length} Bereich${g.areas.length === 1 ? '' : 'e'}</div></div>
       ${mv('moveGroup', `data-g="${g.id}"`, gi, groups().length)}<button class="iconbtn ghost" data-act="editGroup" data-g="${g.id}" aria-label="Bearbeiten">${icon('edit')}</button></div>
-    ${g.areas.map((a, ai) => `<div class="row"><div class="ics">${icon(a.icon)}</div><a class="rt" href="#/structure/a/${a.id}"><div class="rn">${esc(a.name)}</div><div class="rs">${a.subs.length} Unterpunkte · ${a.useYears ? 'mit Jahresordnern' : 'ohne Jahre'} · ${docsOfArea(a.id).length} Dok.</div></a>
+    ${g.areas.map((a, ai) => `<div class="row"><div class="ics">${icon(a.icon)}</div><a class="rt" href="#/structure/a/${a.id}"><div class="rn">${esc(a.name)}</div><div class="rs">${a.archived ? 'Archiv · ' : ''}${a.subs.length} Unterpunkte · ${a.useYears ? 'mit Jahresordnern' : 'ohne Jahre'} · ${docsOfArea(a.id).length} Dok.</div></a>
       ${mv('moveArea', `data-g="${g.id}" data-a="${a.id}"`, ai, g.areas.length)}<a class="iconbtn ghost" href="#/structure/a/${a.id}" aria-label="Bearbeiten">${icon('chevR')}</a></div>`).join('')}
     <button class="row" data-act="addArea" data-g="${g.id}" style="color:var(--accent);font-weight:650">${icon('plus')}Bereich hinzufügen</button></div>`).join('')}
   <button class="addcard" data-act="addGroup">${icon('plus')}Hauptbereich hinzufügen</button>
@@ -2355,6 +2504,9 @@ const ACT = {
   sfilter: (el) => { searchState.f = el.dataset.v; $$('#sf .chip').forEach((c) => c.classList.toggle('on', c.dataset.v === searchState.f)); runSearch(); },
   print: () => window.print(),
   theme: (el) => { S.settings.theme = el.dataset.v; saveSettings(); applyTheme(); render(); },
+  toggleProf: (el) => { const k = el.dataset.p; if (!profSel) profSel = new Set(); if (profSel.has(k)) profSel.delete(k); else profSel.add(k); const box = $('#profcards'); if (box) box.innerHTML = profileCards(profSel); const b = $('[data-act="welcomeDone"]'); if (b) b.disabled = !profSel.size; },
+  welcomeDone: async () => { if (!profSel || !profSel.size) return; await applyProfiles([...profSel]); profSel = null; toast('Eingerichtet: ' + profileLabel(S.structure.profiles)); go('#/', true); render(); },
+  profile: () => openProfileSheet(),
   hideInstall: () => { S.settings.hideInstall = true; saveSettings(); render(); },
   snapNow: async (el) => { await snapshot(+el.dataset.y, el.dataset.s || null, false); toast('Übersicht archiviert', { label: 'Anzeigen', fn: () => go('#/reports') }); },
   delSnap: async (el) => { if (await uiConfirm('Archivierte Übersicht löschen?', '', 'Löschen', true)) { await DB.del('reports', el.dataset.id); goBack('#/reports'); } },
@@ -2394,9 +2546,10 @@ const ACT = {
     const ar = areaById(el.dataset.a); if (!ar) return; const a = ar.area;
     const r = await uiForm({ title: 'Bereich bearbeiten', fields: [{ name: 'name', label: 'Name', value: a.name }, { name: 'group', label: 'Hauptbereich', type: 'select', options: groups().map((g) => [g.id, g.name]), value: ar.group.id },
       { name: 'useYears', label: 'Nach Jahren ordnen', type: 'check', value: a.useYears, hint: 'Aus = ein Ordner für alles (z. B. Urkunden)' },
+      { name: 'archived', label: 'Archiviert', type: 'check', value: !!a.archived, hint: 'Bereich einer früheren Lebenssituation – Dokumente bleiben erhalten' },
       { name: 'retain', label: 'Automatisch aussortieren', type: 'select', value: String(a.retainMonths || 0), options: [['0', 'Nie – alles behalten'], ['3', '3 Monate nach Termin bzw. Datum'], ['6', '6 Monate nach Termin bzw. Datum'], ['12', '12 Monate nach Termin bzw. Datum'], ['24', '24 Monate nach Termin bzw. Datum']] },
       { name: 'icon', label: 'Symbol', type: 'icon', value: a.icon }] });
-    if (!r) return; a.name = r.name || a.name; a.icon = r.icon; a.useYears = r.useYears; a.retainMonths = +r.retain || 0;
+    if (!r) return; a.name = r.name || a.name; a.icon = r.icon; a.useYears = r.useYears; a.retainMonths = +r.retain || 0; a.archived = !!r.archived; if (a.archived && !a.archivedInfo) a.archivedInfo = `bis ${today().slice(5, 7)}/${today().slice(0, 4)}`; if (!a.archived) delete a.archivedInfo;
     if (r.group !== ar.group.id) { ar.group.areas = ar.group.areas.filter((x) => x.id !== a.id); groupById(r.group).areas.push(a); }
     await saveStructure(); render();
   },

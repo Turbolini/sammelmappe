@@ -1,5 +1,5 @@
 /* Sammelmappe – Service Worker: Offline-Betrieb, Updates, „Teilen“-Ziel */
-const VERSION = 'sm-1.3.0';
+const VERSION = 'sm-1.4.0';
 const CORE = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable.png'];
 const VENDOR_CACHE = 'sm-vendor-1';
 const VENDOR = ['tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-lstm.wasm.js', 'deu.traineddata.gz', 'pdf.min.mjs', 'pdf.worker.min.mjs'];

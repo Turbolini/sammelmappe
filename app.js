@@ -1,6 +1,6 @@
 /* Sammelmappe – persönliche Dokumentenablage (läuft vollständig auf dem Gerät) */
 'use strict';
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 
 /* =========================================================================
    Hilfsfunktionen
@@ -662,7 +662,7 @@ async function pdfText(blob) {
     for (let i = 1; i <= Math.min(pdf.numPages, 30); i++) {
       const p = await pdf.getPage(i); const tc = await p.getTextContent();
       let t = tc.items.map((it) => it.str + (it.hasEOL ? '\n' : ' ')).join('');
-      if (t.replace(/\s/g, '').length < 40 && i <= 10 && S.settings.ocr !== false) t = await ocrCanvas(await pdfRenderPage(pdf, i, 1800));
+      if (t.replace(/\s/g, '').length < 40 && i <= 10 && S.settings.ocr !== false) t = await ocrCanvas(await ocrPrep(await pdfRenderPage(pdf, i, 2600)));
       out.push(t);
     }
   } finally { pdf.destroy(); }
@@ -712,20 +712,155 @@ function loadScript(src) {
 function ocrWorker() {
   return (ocrWorkerP ||= (async () => {
     if (!window.Tesseract) await loadScript(abs('tesseract.min.js'));
-    return Tesseract.createWorker('deu', 1, {
+    const w = await Tesseract.createWorker('deu', 1, {
       workerPath: abs('worker.min.js'), corePath: abs('./').replace(/\/$/, ''), langPath: abs('./').replace(/\/$/, ''),
       gzip: true, workerBlobURL: false,
-      logger: (m) => { if (m.status === 'recognizing text') { OCRQ.progress = m.progress; updateOcrUi(); } },
+      logger: (m) => { if (m.status === 'recognizing text') { OCRQ.progress = ((OCRQ.pass || 0) + m.progress) / (OCRQ.passes || 1); updateOcrUi(); } },
     });
+    await w.setParameters({ preserve_interword_spaces: '1', user_defined_dpi: '300' });
+    return w;
   })().catch((e) => { ocrWorkerP = null; throw e; }));
 }
-async function ocrCanvas(c) { const w = await ocrWorker(); const { data } = await w.recognize(c); return data.text || ''; }
-async function ocrImageBlob(blob) {
-  const bmp = await createImageBitmap(blob); const sc = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); if (bmp.close) bmp.close();
-  return ocrCanvas(c);
+/* ---------- 1. Bild aufbereiten: ~300 dpi, Beleuchtung ausgleichen (Schatten), Kontrast strecken ---------- */
+async function ocrPrep(src) {
+  const bmp = src instanceof Blob ? await createImageBitmap(src) : src;
+  const L = Math.max(bmp.width, bmp.height); const sc = Math.min(2, 2900 / L, Math.sqrt(9e6 / (bmp.width * bmp.height)));
+  const W = Math.round(bmp.width * sc), H = Math.round(bmp.height * sc);
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, W, H);
+  // Hintergrundhelligkeit grob schätzen (stark verkleinert + weichgezeichnet)
+  const bw = Math.max(8, Math.round(W / 24)), bh = Math.max(8, Math.round(H / 24));
+  const bc = document.createElement('canvas'); bc.width = bw; bc.height = bh; const bx = bc.getContext('2d', { willReadFrequently: true });
+  bx.filter = 'blur(2px)'; bx.drawImage(bmp, 0, 0, bw, bh);
+  if (src instanceof Blob && bmp.close) bmp.close();
+  // „Hintergrund“ = hellster Wert der Umgebung (Text ist dunkel) → Maximum-Filter auf dem kleinen Bild
+  const bd = bx.getImageData(0, 0, bw, bh).data; const bg = new Float32Array(bw * bh);
+  for (let i = 0, j = 0; j < bg.length; i += 4, j++) bg[j] = (bd[i] * 77 + bd[i + 1] * 150 + bd[i + 2] * 29) >> 8;
+  const bg2 = new Float32Array(bg.length);
+  for (let y = 0; y < bh; y++) for (let xx = 0; xx < bw; xx++) { let m = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = Math.min(bh - 1, Math.max(0, y + dy)), x2 = Math.min(bw - 1, Math.max(0, xx + dx)); m = Math.max(m, bg[yy * bw + x2]); } bg2[y * bw + xx] = m; }
+  const img = x.getImageData(0, 0, W, H); const d = img.data; const hist = new Uint32Array(256); const g = new Uint8ClampedArray(W * H);
+  for (let y = 0, p = 0; y < H; y++) {
+    const by = Math.min(bh - 1, Math.floor(y * bh / H));
+    for (let xx = 0; xx < W; xx++, p++) {
+      const i = p * 4; const v = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+      const b = Math.max(40, bg2[by * bw + Math.min(bw - 1, Math.floor(xx * bw / W))]);
+      const n = Math.min(255, v * 245 / b); g[p] = n; hist[g[p]]++;
+    }
+  }
+  let lo = 0, hi = 255, acc = 0; const N = W * H;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > N * 0.005) { lo = v; break; } }
+  acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > N * 0.02) { hi = v; break; } }
+  const span = Math.max(30, hi - lo);
+  for (let p = 0; p < g.length; p++) { const v = Math.max(0, Math.min(255, (g[p] - lo) * 255 / span)); const i = p * 4; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+  x.putImageData(img, 0, 0);
+  return c;
 }
+/* ---------- 2. Zeilen nach Position zusammensetzen (wie Lens: Block → Zeile → Wort) ---------- */
+function layoutText(words, slope = 0) {
+  // Schräglage ausgleichen: y-Werte entlang der Textneigung zurückdrehen
+  const ws = words.filter((w) => w.text && w.text.trim()).map((w) => { const dy = slope * (w.x0 + w.x1) / 2; return { ...w, y0: w.y0 - dy, y1: w.y1 - dy, yc: (w.y0 + w.y1) / 2 - dy, h: Math.max(4, w.y1 - w.y0) }; });
+  ws.sort((a, b) => a.yc - b.yc || a.x0 - b.x0);
+  const lines = [];
+  for (const w of ws) {
+    let best = null;
+    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 4); i--) { const l = lines[i]; const ov = Math.min(l.y1, w.y1) - Math.max(l.y0, w.y0); if (ov > 0.5 * Math.min(l.h, w.h) && Math.abs(l.yc - w.yc) < 0.6 * Math.max(l.h, w.h)) { best = l; break; } }
+    if (!best) { best = { ws: [], y0: w.y0, y1: w.y1, yc: w.yc, h: w.h }; lines.push(best); }
+    best.ws.push(w); best.y0 = Math.min(best.y0, w.y0); best.y1 = Math.max(best.y1, w.y1); best.yc = (best.y0 + best.y1) / 2; best.h = best.y1 - best.y0;
+  }
+  const out = []; let lastY = null, lastH = 0;
+  for (const l of lines) {
+    l.ws.sort((a, b) => a.x0 - b.x0);
+    const ch = l.ws.reduce((s, w) => s + (w.x1 - w.x0) / Math.max(1, w.text.length), 0) / l.ws.length;
+    let t = '';
+    l.ws.forEach((w, i) => { if (i) { const gap = w.x0 - l.ws[i - 1].x1; t += gap > ch * 2.5 ? '   ' : ' '; } t += w.text.trim(); });
+    if (lastY != null && l.y0 - lastY > lastH * 1.6) out.push(''); // Absatz
+    out.push(t); lastY = l.y1; lastH = l.h;
+  }
+  return out.join('\n');
+}
+/* ---------- 3. Zahlen nachbessern (OCR-Verwechslungen O/0, l/1, S/5, B/8) ---------- */
+function fixNumbers(t) {
+  t = t.replace(/(?<![A-Za-zÄÖÜäöü])([0-9OoIlSB]{1,3}(?:[.][0-9OoIlSB]{3})*\s?,\s?[0-9OoIlSB]{2})(?![A-Za-zÄÖÜäöü0-9])/g, (m) => (m.replace(/[^0-9]/g, '').length >= 2 ? m.replace(/[Oo]/g, '0').replace(/[Il]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/\s?,\s?/, ',') : m));
+  t = t.replace(/(?<![A-Za-zÄÖÜäöü\d])([0-3OoIl]?[0-9OoIl])\.\s?([01OoIl]?[0-9OoIl])\.\s?((?:19|20)[0-9OoIl]{2})(?![\d])/g, (m) => m.replace(/[Oo]/g, '0').replace(/[Il]/g, '1').replace(/\.\s/g, '.'));
+  return t;
+}
+/* ---------- 4. Gelernte Korrekturen (aus deinen Berichtigungen) ---------- */
+function applyLearnedFixes(t) {
+  const fx = (S.learn && S.learn.fix) || {}; const keys = Object.keys(fx); if (!keys.length) return t;
+  return t.replace(/[A-Za-zÄÖÜäöüß][\wÄÖÜäöüß.\-]{2,}/g, (w) => fx[norm(w)] || w);
+}
+/* ---------- Google-Texterkennung des Handys (Shape Detection API), falls verfügbar ---------- */
+let GOCR = null;
+async function googleOcrAvailable() {
+  if (GOCR !== null) return GOCR;
+  try {
+    if (!('TextDetector' in window)) return (GOCR = false);
+    const c = document.createElement('canvas'); c.width = 320; c.height = 80; const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, 320, 80); x.fillStyle = '#000'; x.font = 'bold 40px sans-serif'; x.fillText('Test 2026', 12, 55);
+    const r = await new TextDetector().detect(c); GOCR = Array.isArray(r) && r.some((t) => t.rawValue && /\d/.test(t.rawValue));
+  } catch { GOCR = false; }
+  return GOCR;
+}
+async function googleOcr(canvas) {
+  const r = await new TextDetector().detect(canvas);
+  return layoutText(r.map((t) => ({ text: t.rawValue || '', conf: 90, x0: t.boundingBox.x, y0: t.boundingBox.y, x1: t.boundingBox.x + t.boundingBox.width, y1: t.boundingBox.y + t.boundingBox.height })));
+}
+/* ---------- Gesamter Ablauf für ein Bild ---------- */
+const wordsOf = (data) => { const out = []; for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const w of l.words || []) out.push({ text: w.text, conf: w.confidence, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }); return out; };
+function slopeOf(data) {
+  const sl = []; for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) { const bl = l.baseline; if (bl && bl.has_baseline !== false && bl.x1 - bl.x0 > 150) sl.push((bl.y1 - bl.y0) / (bl.x1 - bl.x0)); }
+  if (!sl.length) return 0; sl.sort((a, b) => a - b); return sl[Math.floor(sl.length / 2)];
+}
+/* Abstimmung: gleiche Stelle aus mehreren Durchgängen → sicherstes Wort gewinnt (Zahlen bevorzugt) */
+function mergeWords(base, extra) {
+  for (const x of extra) {
+    if (!x.text || !x.text.trim() || x.conf < 30) continue;
+    const hit = base.filter((y) => overlap(x, y) > 0.4);
+    if (!hit.length) { if (x.conf > 45) base.push(x); continue; }
+    const best = hit.reduce((a, b) => (a.conf >= b.conf ? a : b));
+    const score = (w) => w.conf + (/\d/.test(w.text) ? 8 : 0) + (/^\d{1,3}(\.\d{3})*,\d{2}$|^\d{1,2}\.\d{1,2}\.\d{4}$/.test(w.text) ? 10 : 0);
+    if (hit.length === 1 && score(x) > score(best) + 3) Object.assign(best, x);
+  }
+  return base;
+}
+const overlap = (a, b) => { const ix = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)), iy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)); return ix * iy / Math.max(1, Math.min((a.x1 - a.x0) * (a.y1 - a.y0), (b.x1 - b.x0) * (b.y1 - b.y0))); };
+async function ocrCanvas(c) {
+  const eng = S.settings.ocrEngine || 'auto';
+  if (eng !== 'local' && await googleOcrAvailable()) {
+    try { const t = await googleOcr(c); if (t.replace(/\s/g, '').length > 30) { OCRQ.engine = 'google'; return applyLearnedFixes(fixNumbers(t)); } } catch (e) { console.warn('Google-OCR', e); }
+  }
+  OCRQ.engine = 'local';
+  const w = await ocrWorker(); const thorough = S.settings.ocrMode !== 'fast';
+  // Durchgänge: 6 = einheitlicher Textblock (Tabellen, Zeilen mit Wert), 11 = verstreuter Text (einzelne Beträge), 3 = automatische Seitenaufteilung
+  const modes = thorough ? ['6', '11', '3'] : ['6'];
+  OCRQ.passes = modes.length; OCRQ.pass = 0;
+  let words = [], slope = 0, r1 = null;
+  for (const m of modes) {
+    await w.setParameters({ tessedit_pageseg_mode: m, tessedit_char_whitelist: '' });
+    const r = await w.recognize(c, {}, { blocks: true, text: true, hocr: false, tsv: false });
+    if (!r1) { r1 = r; slope = slopeOf(r.data); }
+    words = words.length ? mergeWords(words, wordsOf(r.data)) : wordsOf(r.data);
+    OCRQ.pass++;
+  }
+  if (thorough) {
+    // unsichere Zahlen einzeln mit Ziffern-Zeichensatz nachlesen
+    const weak = words.filter((x) => /\d/.test(x.text) && x.conf < 75 && x.x1 - x.x0 > 6).sort((a, b) => a.conf - b.conf).slice(0, 25);
+    if (weak.length) {
+      await w.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,-/€%:' });
+      for (const x of weak) {
+        const pad = Math.round((x.y1 - x.y0) * 0.3); const sx = Math.max(0, x.x0 - pad), sy = Math.max(0, x.y0 - pad), sw = Math.min(c.width - sx, x.x1 - x.x0 + 2 * pad), sh = Math.min(c.height - sy, x.y1 - x.y0 + 2 * pad);
+        const cc = document.createElement('canvas'); cc.width = sw * 2; cc.height = sh * 2; const cx = cc.getContext('2d'); cx.imageSmoothingQuality = 'high'; cx.drawImage(c, sx, sy, sw, sh, 0, 0, cc.width, cc.height);
+        try { const r = await w.recognize(cc, {}, { blocks: true, text: true, hocr: false, tsv: false }); const t = (r.data.text || '').trim(); const cf = r.data.confidence || 0;
+          if (t && cf > x.conf + 5 && t.replace(/\D/g, '').length >= x.text.replace(/\D/g, '').length && !/\s/.test(t)) x.text = t; } catch { }
+      }
+      await w.setParameters({ tessedit_char_whitelist: '' });
+    }
+    await w.setParameters({ tessedit_pageseg_mode: '3' });
+  }
+  const t = words.length ? layoutText(words, slope) : r1.data.text || '';
+  return applyLearnedFixes(fixNumbers(t));
+}
+async function ocrImageBlob(blob) { return ocrCanvas(await ocrPrep(blob)); }
 const textFor = (blob, type) => (type === 'application/pdf' ? pdfText(blob) : isImg(type) ? ocrImageBlob(blob) : /^text\//.test(type || '') ? blob.text() : Promise.resolve(''));
 function ocrEnqueue(job) { OCRQ.q.push(job); updateOcrUi(); runOcrQueue(); }
 async function runOcrQueue() {
@@ -832,7 +967,7 @@ function learnedScores(text, t) {
   return { res, why, top };
 }
 /* Vorlagen: gleiche Dokumente (z. B. jährlicher Beitragsbescheid der AOK) werden wiedererkannt */
-const PERIOD_RE = /\b(?:\d{1,2}\/)?(?:19|20)\d\d(?:\s?[–-]\s?(?:\d{1,2}\/)?(?:19|20)\d\d)?\b|\b\d{1,2}\.\d{1,2}\.(?:\d{2,4})?/g;
+const PERIOD_RE = /(?:\b(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\s+)?\b(?:\d{1,2}\/)?(?:19|20)\d\d(?:\s?[–-]\s?(?:\d{1,2}\/)?(?:19|20)\d\d)?\b|\b\d{1,2}\.\d{1,2}\.(?:\d{2,4})?/g;
 function titlePattern(title, sender) {
   let p = String(title || '');
   const ss = sender ? shortSender(sender) : '';
@@ -851,11 +986,27 @@ function learnTemplate(d) {
   let best = null, bs = 0;
   for (const tp of list) { if (tp.a !== d.areaId || tp.b !== (d.subId || '') || tp.ty !== docType(d)) continue; const v = jaccard(coreTokens(tp), toks); if (v > bs) { bs = v; best = tp; } }
   if (!best || bs < 0.45) { best = { id: sid(), s: sn, a: d.areaId, b: d.subId || '', ty: docType(d), m: d.mode, k: {}, n: 0 }; list.push(best); }
+  best.lab = { ...(best.lab || {}), ...labelsOf(d) };
   best.n++; best.last = today(); best.m = d.mode; best.s = sn || best.s; best.tp = titlePattern(d.title, d.sender) || best.tp; best.tag = (d.tags || []).slice(0, 3);
   for (const w of toks) best.k[w] = (best.k[w] || 0) + 1;
   const ent = Object.entries(best.k); if (ent.length > 220) best.k = Object.fromEntries(ent.sort((a, b) => b[1] - a[1]).slice(0, 180));
   if (list.length > 200) { list.sort((a, b) => (b.last || '').localeCompare(a.last || '')); L.t = list.slice(0, 160); }
   saveLearn();
+}
+/* Wo stand der Betrag? Beschriftung links vom gespeicherten Wert merken (z. B. „Überweisungsbetrag“) */
+const amtVariants = (v) => { if (v == null) return []; const a = amtStr(v); const t = a.replace(/^(\d+)(\d{3}),/, (m, x, y) => x + '.' + y + ','); return [...new Set([t, a])]; };
+function labelsOf(d) {
+  const out = {}; const lines = String(d.ocr || '').split('\n');
+  const find = (key, v) => { for (const vs of amtVariants(v)) for (const l of lines) { const i = l.indexOf(vs); if (i > 0) { const lab = norm(l.slice(0, i)).replace(/[^a-z ]/g, ' ').trim().split(/\s+/).filter((w) => w.length >= 3).slice(-3).join(' '); if (lab.length >= 4) { out[key] = lab; return; } } } };
+  find('amount', d.amount); find('brutto', d.brutto);
+  return out;
+}
+function valueAfterLabel(text, lab) {
+  if (!lab) return null; const lines = String(text || '').split('\n');
+  const lw = (x) => norm(x).replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length >= 3).join(' ');
+  for (let i = 0; i < lines.length; i++) { if (!lw(lines[i]).includes(lab)) continue;
+    const rest = lines[i] + ' ' + (lines[i + 1] || ''); const m = rest.match(/(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/g); if (m) return parseAmount(m[0]); }
+  return null;
 }
 const coreTokens = (tp) => Object.entries(tp.k).filter(([, c]) => c >= Math.max(1, tp.n / 2)).map(([w]) => w);
 function jaccard(a, b) { const A = new Set(a), B = new Set(b); let i = 0; for (const x of A) if (B.has(x)) i++; const u = A.size + B.size - i; return u ? i / u : 0; }
@@ -868,6 +1019,14 @@ function templateMatch(text, sender) {
     if (v > bs) { bs = v; best = tp; }
   }
   return best && bs >= 0.4 ? { tp: best, sim: Math.min(1, bs) } : null;
+}
+/* Lernen aus Korrekturen: falsch gelesene Wörter → richtige Schreibweise (wird künftig direkt nach der Texterkennung ersetzt) */
+function levDist(a, b) { const m = a.length, n = b.length; if (!m || !n) return m + n; let p = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[n]; }
+function learnFix(wrong, right) {
+  const W = String(wrong).split(/\s+/), R = String(right).split(/\s+/); if (W.length !== R.length) return;
+  const fx = (S.learn.fix ||= {}); let n = 0;
+  W.forEach((w, i) => { const r = R[i]; if (w !== r && w.length >= 3 && levDist(norm(w), norm(r)) <= Math.max(2, Math.floor(r.length / 3))) { fx[norm(w)] = r; n++; } });
+  if (n) saveLearn();
 }
 /* Lernen aus Korrekturen: Absender → Dokumenttyp */
 function learnType(d, detected) {
@@ -950,6 +1109,9 @@ function analyzeText(text, opts = {}) {
   const tm = opts.noTemplate ? null : templateMatch(text, X.sender);
   let forced = null;
   if (tm && tm.sim >= 0.5) {
+    const lab = tm.tp.lab || {}; out.learned = [];
+    if (lab.amount) { const v = valueAfterLabel(text, lab.amount); if (v) { out.amount = v; out.learned.push('Betrag'); if (out.lohn) out.lohn.payout = v; } }
+    if (lab.brutto && out.lohn) { const v = valueAfterLabel(text, lab.brutto); if (v) { out.lohn.brutto = v; out.learned.push('Brutto'); } }
     const k = tm.tp.a + '|' + tm.tp.b; out.template = { title: tm.tp.tp, n: tm.tp.n, sim: tm.sim, ty: tm.tp.ty, mode: tm.tp.m, tags: tm.tp.tag || [] };
     forced = tm.tp.a; subSc[k] = (subSc[k] || 0) + 20; reasons[tm.tp.a] = [`wie ${tm.tp.n} frühere${tm.tp.n === 1 ? 's' : ''} Dokument${tm.tp.n === 1 ? '' : 'e'}`, ...(reasons[tm.tp.a] || [])];
     const strongType = ['mahnung', 'inkasso', 'mahnbescheid', 'vollstreckung', 'aenderung', 'kuendigung', 'preisaenderung', 'mieterhoehung'].includes(out.dtype);
@@ -1701,7 +1863,7 @@ function queuePageOcr(p) {
     fail: () => { if (p.gen === gen) { p.ocr = ''; if (F && F.pages.includes(p)) onFormOcr(); } },
   });
 }
-const slimAna = (o) => ({ lohnTitle: o.lohnTitle || '', lohn: o.lohn || null, period: o.period || null, sender: o.sender, dtype: o.dtype, typeConf: o.typeConf, typeHits: o.typeHits, typeRules: o.typeRules, areaConf: o.areaConf, areaMode: o.areaMode, areaScore: o.areaScore, template: o.template || null,
+const slimAna = (o) => ({ learned: o.learned || [], lohnTitle: o.lohnTitle || '', lohn: o.lohn || null, period: o.period || null, sender: o.sender, dtype: o.dtype, typeConf: o.typeConf, typeHits: o.typeHits, typeRules: o.typeRules, areaConf: o.areaConf, areaMode: o.areaMode, areaScore: o.areaScore, template: o.template || null,
   warnings: o.warnings, ids: o.ids, hits: o.hits, flags: o.flags, marks: o.marks, law: o.law, sector: o.sector, rid: o.rid, contract: o.contract, amount: o.amount });
 function onFormOcr() {
   const text = F.pages.map((p) => p.ocr || '').join('\n');
@@ -1787,7 +1949,7 @@ function ocrStateHtml() {
   const pend = F.pages.filter((p) => p.ocr === undefined).length;
   if (pend) return `<span class="spin"></span>Text wird erkannt${OCRQ.progress ? ' ' + Math.round(OCRQ.progress * 100) + ' %' : ' …'} – du kannst schon weiter ausfüllen oder speichern`;
   const len = F.pages.reduce((s, p) => s + (p.ocr || '').length, 0);
-  return len ? `${icon('check')}Text erkannt – durchsuchbar` : `${icon('info')}Kein Text erkannt`;
+  return len ? `${icon('check')}Text erkannt – durchsuchbar${OCRQ.engine ? ` · ${OCRQ.engine === 'google' ? 'Google-Erkennung' : 'KI-Erkennung lokal'}` : ''}` : `${icon('info')}Kein Text erkannt`;
 }
 function viewForm() {
   return topbar(F.id ? 'Bearbeiten' : 'Neues Dokument', { fallback: F.id ? '#/d/' + F.id : '#/', actions: F.id ? '' : `<button class="iconbtn" data-act="discard" aria-label="Verwerfen">${icon('trash')}</button>` }) +
@@ -1863,7 +2025,7 @@ function formInner() {
       return `<button class="lnk ${lon ? 'on' : ''}" data-act="togLink" data-id="${l.id}"><span class="ck">${icon('check')}</span><span class="lt"><b>${esc(d2.title)}</b><small>${esc(l.why)}</small></span></button>`; }).join('');
     const warn = (A.warnings || [])[0];
     erk = `<div class="fcard erk"><div class="erk-type"><div><small>Erkannt</small><b>${esc(dtLabel(A.dtype).replace(' (Entgeltbescheinigung)', ''))}</b></div>${A.template ? `<span class="pill pur">${icon('repeat')}${A.template.n}× bekannt</span>` : confPill(A.typeConf || 0)}</div>
-      ${facts ? `<div class="erk-facts">${facts}</div>` : ''}
+      ${facts ? `<div class="erk-facts">${facts}</div>` : ''}${A.learned && A.learned.length ? `<div class="erk-line">${icon('repeat')}<span>${esc(A.learned.join(' und '))} an der gelernten Stelle gelesen</span></div>` : ''}
       ${candHtml ? `<div class="erk-sub">${A.areaMode === 'suggest' ? 'Ablage-Vorschlag – bitte antippen' : 'Wo ablegen?'}</div>${candHtml}` : ''}
       ${warn ? `<div class="calc warn">${icon('alert')}<div>${esc(warn)}</div></div>` : ''}
       ${links ? `<div class="erk-sub">Gehört dazu</div>${links}` : ''}</div>`;
@@ -1891,10 +2053,10 @@ function formInner() {
       fr += fld('Abweichende Frist laut Bescheid', inp('appealDue', f.appealDue, 'type="date"'));
     }
   }
-  if (fam === 'vertrag') {
-    fr += `<div class="grid2">${fld('Laufzeit bis', inp('cEnd', f.cEnd, 'type="date"'))}${fld('Kündigungsfrist', sel('cNotice', Object.entries(NOTICE), f.cNotice))}</div>
-      <div class="grid2">${fld('Kosten (€)', inp('cCost', f.cCost, 'inputmode="decimal" placeholder="0,00"'))}${fld('Intervall', sel('cInterval', Object.entries(INTERVAL).map(([k, v]) => [k, v[0]]), f.cInterval))}</div>`;
-  }
+  // Verträge: die wichtigsten Vertragsdaten sichtbar unter „Angaben“
+  const vtBlock = fam === 'vertrag' ? `<div class="grid2">${fld('Beginn', inp('cStart', f.cStart, 'type="date"'))}${fld('Laufzeit bis', inp('cEnd', f.cEnd, 'type="date"'))}</div>
+      <div class="grid2">${fld('Kosten (€)', inp('cCost', f.cCost, 'inputmode="decimal" placeholder="0,00"'))}${fld('Intervall', sel('cInterval', Object.entries(INTERVAL).map(([k, v]) => [k, v[0]]), f.cInterval))}</div>
+      ${fld('Kündigungsfrist', sel('cNotice', Object.entries(NOTICE), f.cNotice))}` : '';
   if (['preisaenderung', 'mieterhoehung', 'kuendigung'].includes(dt)) fr += fld(dt === 'kuendigung' ? 'Vertragsende zum' : 'Gilt ab', inp('effective', f.effective, 'type="date"'));
   if (dt === 'ausweis') fr += fld('Gültig bis', inp('validUntil', f.validUntil, 'type="date"'));
   if (f.mode === 'none' && dt !== 'termin') fr += fld('Eigene Frist', inp('due', f.due, 'type="date"')) + dueHintTxt;
@@ -1921,7 +2083,7 @@ function formInner() {
     ${fld('Absender', inp('sender', f.sender, 'list="dl-sender" placeholder="z. B. Finanzamt"') + dl('dl-sender', suggestions('sender', senderPresets)))}
     <div class="grid2">${fld('Datum', inp('date', f.date, 'type="date"'))}${fld(dt === 'lohn' ? 'Monat (von)' : 'Bezieht sich auf (von)', inp('periodFrom', f.periodFrom, 'type="date"'))}</div>
     ${f.periodFrom || f.periodTo ? `<div class="grid2"><div></div>${fld('bis', inp('periodTo', f.periodTo, 'type="date"'))}</div>` : ''}
-    ${isAppt ? apptBlock : ''}
+    ${isAppt ? apptBlock : ''}${vtBlock}
     ${frShow ? `<div class="fld"><span>Frist (automatisch berechnet)</span>${frShow}</div>` : ''}</div>
   <div class="fcard"><h3>${icon('euro')}Betrag</h3>${seg('mode', Object.entries(MODE_SHORT), f.mode)}${money}</div>
   <details class="fcard more" ${F.moreOpen ? 'open' : ''}><summary><h3>${icon('more')}Weitere Angaben<span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">optional</span></h3></summary>
@@ -2059,6 +2221,7 @@ async function saveForm() {
     if (moved) learnPlacement(doc);
     if (!old || moved || old.dtype !== doc.dtype || old.title !== doc.title) learnTemplate(doc);
     if (!old || old.dtype !== doc.dtype) learnType(doc, old ? old.dtype : F.ana && F.ana.dtype);
+    if (F.ana && F.ana.sender && doc.sender && F.ana.sender !== doc.sender) learnFix(F.ana.sender, doc.sender);
     // Eigene Kategorien erhalten typische Wörter des ersten Dokuments als Startliste (Abschnitt 6)
     const ar2 = areaById(doc.areaId); const sb = ar2 ? subOf(ar2.area, doc.subId) : null;
     const tgt = sb && sb.own && !sb.keywords.length ? sb : ar2 && ar2.area.own && !ar2.area.keywords.length ? ar2.area : null;
@@ -2332,6 +2495,9 @@ function viewSettings() {
     <div class="small muted">Fällt ein Fristende auf Wochenende oder Feiertag, gilt der nächste Werktag (§ 193 BGB). Kündigungsstichtage werden auf den Werktag davor gelegt.</div></div>
   <div class="sec-h"><span>Texterkennung & Kamera</span></div>
   <div class="card pad">
+    ${fld('Texterkennung', `<select class="inp" id="setEngine"><option value="auto" ${(S.settings.ocrEngine || 'auto') === 'auto' ? 'selected' : ''}>Automatisch (Google, sonst lokal)</option><option value="local" ${S.settings.ocrEngine === 'local' ? 'selected' : ''}>Nur lokal (Tesseract)</option></select>`)}
+    <div class="small muted" id="gocrState" style="margin:-4px 2px 10px">Google-Erkennung: wird geprüft …</div>
+    ${fld('Genauigkeit (KI lokal)', `<select class="inp" id="setOcrMode"><option value="thorough" ${S.settings.ocrMode !== 'fast' ? 'selected' : ''}>Gründlich (3 Durchgänge)</option><option value="fast" ${S.settings.ocrMode === 'fast' ? 'selected' : ''}>Schnell (1 Durchgang)</option></select>`)}
     <label class="toggle"><span class="tl">Dokument automatisch erkennen (Test)<small>Blatt im Kamerabild erkennen und entzerren. Aus: es wird auf den weißen Rahmen zugeschnitten. Auch direkt in der Kamera umschaltbar.</small></span><span class="sw"><input type="checkbox" id="setCrop" ${S.settings.autoCrop === true ? 'checked' : ''}><i></i></span></label>
     <label class="toggle"><span class="tl">Text automatisch erkennen<small>Für Suche und automatisches Ausfüllen. Läuft komplett auf dem Handy.</small></span><span class="sw"><input type="checkbox" id="setOcr" ${S.settings.ocr !== false ? 'checked' : ''}><i></i></span></label>
     <button class="btn sm" data-act="prepOcr">${icon('download')}Für Offline-Nutzung vorbereiten</button> <span class="small muted" id="ocrprep">${S.settings.vendorCached ? 'bereit' : ''}</span>
@@ -2348,6 +2514,9 @@ async function mountSettings() {
   $('#setBackupDays').onchange = (e) => { S.settings.backupDays = +e.target.value; saveSettings(); };
   $('#setLand').onchange = (e) => { S.settings.land = e.target.value; setLand(e.target.value); saveSettings(); toast('Feiertage: ' + LAENDER[e.target.value]); };
   $('#setCrop').onchange = (e) => { S.settings.autoCrop = e.target.checked; saveSettings(); };
+  $('#setEngine').onchange = (e) => { S.settings.ocrEngine = e.target.value; saveSettings(); };
+  $('#setOcrMode').onchange = (e) => { S.settings.ocrMode = e.target.value; saveSettings(); };
+  googleOcrAvailable().then((ok) => { const el = $('#gocrState'); if (el) el.innerHTML = ok ? '✓ Google-Erkennung auf diesem Handy aktiv (läuft auf dem Gerät).' : 'Google-Erkennung nicht aktiv. Einschalten in Chrome: Adresse <b>chrome://flags</b> öffnen → „Experimental Web Platform features“ → Enabled → Chrome neu starten. Bis dahin arbeitet die lokale KI-Erkennung.'; });
   const el = $('#storinfo');
   try {
     const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
@@ -2545,7 +2714,7 @@ async function openCamera() {
   const target = pickTarget, ctx = captureCtx;
   if (isPreview || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('#inCam').click(); return; }
   const v = document.createElement('div'); v.className = 'cam';
-  v.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div><svg class="camq"><polygon></polygon></svg><div class="flash"></div>
+  v.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div><svg class="camq"><polygon></polygon></svg><div class="flash"></div><div class="sharp"></div>
     <div class="cam-top"><button class="cbtn" data-c="x" aria-label="Schließen">${icon('x')}</button><span class="small" data-c="cnt"></span><button class="camtog ${S.settings.autoCrop === true ? 'on' : ''}" data-c="detect" aria-label="Dokument automatisch erkennen">${icon('sparkle')}<span>Erkennen ${S.settings.autoCrop === true ? 'an' : 'aus'}</span></button><button class="cbtn" data-c="torch" aria-label="Licht">${icon('zap')}</button></div>
     <div class="hint">${S.settings.autoCrop === true ? 'Brief im Rahmen ausrichten · mehrere Seiten nacheinander' : 'Brief im weißen Rahmen ausrichten – gespeichert wird nur der Rahmen'}</div>
     <div class="cam-bot"><button class="shots" data-c="shots" style="visibility:hidden" aria-label="Aufnahmen"><img alt=""><b>0</b></button><button class="shutter" data-c="snap" aria-label="Aufnehmen"></button><button class="done" data-c="done" style="visibility:hidden">Fertig</button></div>`;
@@ -2559,7 +2728,7 @@ async function openCamera() {
   const onPop = () => finish(true, true);
   history.pushState({ cam: 1 }, ''); window.addEventListener('popstate', onPop);
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 }, advanced: [{ focusMode: 'continuous' }] } });
   } catch (e) {
     console.warn('Kamera', e); finish(false);
     const sh = openSheet(`<h2>Kamera nicht verfügbar</h2><p>Die App hat keinen Zugriff auf die Kamera (Berechtigung abgelehnt?). Du kannst die Kamera-Berechtigung in den Chrome-Website-Einstellungen erlauben oder die System-Kamera verwenden.</p>
@@ -2572,6 +2741,34 @@ async function openCamera() {
   try { if ('ImageCapture' in window) ic = new ImageCapture(track); } catch { ic = null; }
   const caps = track.getCapabilities ? track.getCapabilities() : {};
   if (!caps.torch) $('[data-c="torch"]', v).style.visibility = 'hidden';
+  // Autofokus: dauerhaft nachführen, Tippen stellt auf die Stelle scharf
+  const canAF = (caps.focusMode || []).includes('continuous'), canTap = (caps.focusMode || []).includes('single-shot');
+  if (canAF) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+  const focusAt = async (nx, ny) => {
+    if (!canTap && !canAF) return;
+    try { await track.applyConstraints({ advanced: [{ focusMode: canTap ? 'single-shot' : 'continuous', ...(caps.pointsOfInterest !== undefined || 'pointsOfInterest' in (track.getSettings() || {}) ? { pointsOfInterest: [{ x: nx, y: ny }] } : {}) }] }); } catch { }
+    if (canTap && canAF) setTimeout(() => track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}), 1800);
+  };
+  video.addEventListener('click', (e) => {
+    const r = video.getBoundingClientRect(); const ring = document.createElement('div'); ring.className = 'focusring'; ring.style.left = (e.clientX - r.left) + 'px'; ring.style.top = (e.clientY - r.top) + 'px'; v.appendChild(ring); setTimeout(() => ring.remove(), 900);
+    focusAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); sharpMax = 0;
+  });
+  // Schärfe messen (Laplace-Varianz in der Bildmitte)
+  const sc2 = document.createElement('canvas'); let sharpMax = 0, sharpNow = 0;
+  const sharpness = () => {
+    const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return 0;
+    const w = 240, h = Math.round(240 * vh / vw); sc2.width = w; sc2.height = h; const x = sc2.getContext('2d', { willReadFrequently: true });
+    x.drawImage(video, vw * 0.2, vh * 0.2, vw * 0.6, vh * 0.6, 0, 0, w, h);
+    const d = x.getImageData(0, 0, w, h).data; let sum = 0, sq = 0, n = 0;
+    const gy = (i) => (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+    for (let yy = 1; yy < h - 1; yy += 2) for (let xx = 1; xx < w - 1; xx += 2) { const i = (yy * w + xx) * 4; const l = 4 * gy(i) - gy(i - 4) - gy(i + 4) - gy(i - w * 4) - gy(i + w * 4); sum += l; sq += l * l; n++; }
+    const m = sum / n; return sq / n - m * m;
+  };
+  const isSharp = () => sharpNow > 25 && sharpNow >= sharpMax * 0.6;
+  const sharpLoop = () => { if (closed) return; try { sharpNow = sharpness(); sharpMax = Math.max(sharpMax * 0.97, sharpNow); const el = $('.sharp', v); if (el) { const ok = isSharp(); el.classList.toggle('ok', ok); el.textContent = ok ? 'scharf' : 'unscharf – ruhig halten'; } } catch { } setTimeout(sharpLoop, 250); };
+  setTimeout(sharpLoop, 500);
+  let photoSettings = {};
+  if (ic && ic.getPhotoCapabilities) ic.getPhotoCapabilities().then((pc) => { if (pc && pc.imageWidth && pc.imageWidth.max) photoSettings = { imageWidth: pc.imageWidth.max, imageHeight: pc.imageHeight.max }; }).catch(() => {});
   const upd = () => {
     const n = shots.length; $('[data-c="shots"]', v).style.visibility = n ? 'visible' : 'hidden'; $('[data-c="done"]', v).style.visibility = n ? 'visible' : 'hidden';
     $('[data-c="cnt"]', v).textContent = n ? `${n} Seite${n === 1 ? '' : 'n'}` : '';
@@ -2605,11 +2802,13 @@ async function openCamera() {
   setTimeout(live, 600);
   const snap = async () => {
     if (busySnap || !video.videoWidth) return; busySnap = true;
+    // vor dem Auslösen kurz auf Schärfe warten (max. 1,5 s)
+    if (!isSharp()) { const h = $('.sharp', v); if (h) h.textContent = 'stelle scharf …'; focusAt(0.5, 0.5); for (let i = 0; i < 6 && !isSharp(); i++) await sleep(250); }
     const fr = frameRect(); let dims = [video.videoWidth, video.videoHeight];
     const fl = $('.flash', v); fl.style.opacity = '.75'; setTimeout(() => { fl.style.opacity = '0'; }, 110);
     let blob = null;
     if (ic) {
-      try { blob = await Promise.race([ic.takePhoto(), sleep(4000).then(() => null)]); } catch { blob = null; }
+      try { blob = await Promise.race([ic.takePhoto(photoSettings).catch(() => ic.takePhoto()), sleep(5000).then(() => null)]); } catch { blob = null; }
       if (blob) { // Ausrichtung an die Vorschau anpassen
         try {
           const bmp = await createImageBitmap(blob);

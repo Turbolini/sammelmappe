@@ -179,7 +179,7 @@ async function scanDetectBlob(blob, frame) {
   } finally { if (bmp.close) bmp.close(); }
 }
 /* Foto laden und zuschneiden/entzerren → Canvas (max. 2200 px) */
-async function scanRender(src, crop, maxOut = 2200) {
+async function scanRender(src, crop, maxOut = 3000) {
   const bmp = await createImageBitmap(src); const BW = bmp.width, BH = bmp.height;
   try {
     if (crop && crop.quad) {

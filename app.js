@@ -1,6 +1,6 @@
 /* Sammelmappe – persönliche Dokumentenablage (läuft vollständig auf dem Gerät) */
 'use strict';
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 
 /* =========================================================================
    Hilfsfunktionen
@@ -223,6 +223,25 @@ const KIND = { dok: 'Dokument', bescheid: 'Bescheid', rechnung: 'Rechnung', vert
 const KIND_ICON = { dok: 'file', bescheid: 'landmark', rechnung: 'receipt', vertrag: 'contract' };
 const MODE = { none: 'Kein Geld', pay: 'Ich zahle', refund: 'Erstattung beantragen', credit: 'Ich bekomme Geld' };
 const MODE_SHORT = { none: 'Ohne', pay: 'Zahlung', refund: 'Erstattung', credit: 'Gutschrift' };
+/* Betragsart je Dokumentart: erster Eintrag = Standard. Eindeutige Arten haben genau eine Möglichkeit. */
+const MONEY_RULES = {
+  lohn: ['credit'], gutschrift: ['credit'],
+  mahnung: ['pay'], mahnbescheid: ['pay'], vollstreckung: ['pay'], inkasso: ['pay'], bussgeld: ['pay'],
+  rechnung: ['pay', 'refund'], kassenbon: ['pay', 'refund'],
+  abrechnung: ['pay', 'credit', 'none'], bescheid: ['none', 'pay', 'credit'], aenderung: ['none', 'pay', 'credit'], vorlaeufig: ['none', 'pay', 'credit'],
+  vertrag: ['none', 'pay'], police: ['none', 'pay'], bestellung: ['pay', 'none'], termin: ['none', 'pay'], antrag: ['none', 'pay'], ticket: ['none', 'pay'], kuendigung: ['none', 'pay', 'credit'],
+  bescheinigung: ['none'], ausweis: ['none'], werbung: ['none'], kontoauszug: ['none'], anhoerung: ['none'], preisaenderung: ['none'], mieterhoehung: ['none'],
+};
+const modeRule = (dt) => MONEY_RULES[dt] || ['none', 'pay', 'refund', 'credit'];
+const modeLabel = (dt, m) => (dt === 'lohn' && m === 'credit' ? 'Einkommen' : MODE_SHORT[m]);
+/* Betragsart passend zur Art setzen, wenn die aktuelle nicht möglich ist (z. B. Lohnabrechnung → Einkommen, Mahnung → Zahlung) */
+function enforceMode(f, preferred) {
+  const al = modeRule(f.dtype || 'dok'); if (al.includes(f.mode || 'none')) return false;
+  const m = preferred && al.includes(preferred) ? preferred : al[0];
+  f.mode = m; if (typeof F !== 'undefined' && F && F.auto) F.auto.add('mode');
+  if (m !== 'none' && !STATUS[m].some((x) => x[0] === f.status)) f.status = m === 'credit' && f.dtype === 'lohn' ? 'erhalten' : STATUS[m][0][0];
+  return true;
+}
 const STATUS = {
   pay: [['offen', 'Offen'], ['lastschrift', 'Wird abgebucht'], ['bezahlt', 'Bezahlt'], ['widerspruch', 'Einspruch/Widerspruch'], ['erledigt', 'Erledigt']],
   refund: [['offen', 'Noch einreichen'], ['eingereicht', 'Eingereicht'], ['teilweise', 'Teilweise erstattet'], ['erstattet', 'Erstattet'], ['abgelehnt', 'Abgelehnt']],
@@ -585,6 +604,8 @@ function retentionOf(d) {
 }
 async function housekeeping() {
   let moved = 0;
+  for (const d of S.docs) { const al = MONEY_RULES[docType(d)]; if (!al || al.length !== 1 || al[0] === 'none' || d.mode === al[0] || d.amount == null) continue;
+    d.mode = al[0]; if (!STATUS[d.mode].some((x) => x[0] === d.status)) d.status = docType(d) === 'lohn' ? 'erhalten' : STATUS[d.mode][0][0]; await saveDoc(d); }
   for (const d of S.docs) if (d.mode === 'pay' && d.status === 'lastschrift' && d.due && d.due < today() && docType(d) !== 'inkasso') { d.status = 'bezahlt'; d.doneDate = d.due; await saveDoc(d); }
   for (const d of [...S.docs]) { const r = retentionOf(d); if (r && r.until < today() && !isOpen(d)) { await trashDoc(d, true); moved++; } }
   for (const d of [...S.trash]) if (Date.now() - d.trashed > TRASH_DAYS * 86400000) await purgeDoc(d.id);
@@ -1902,6 +1923,8 @@ function applyAuto(o) {
     }
     set('amount', amtStr(o.amount));
   }
+  enforceMode(f, o.mode);
+  if (f.dtype === 'lohn' && f.mode === 'credit' && !F.touched.has('status')) { f.status = 'erhalten'; if (!f.doneDate) f.doneDate = o.date || today(); }
   let due = o.due, note = o.dueNote || '';
   if (o.lastschrift && o.debitDate && f.status === 'lastschrift') { due = o.debitDate; note = 'Abbuchungstag (SEPA-Lastschrift)'; }
   if (!due && f.mode === 'pay' && f.status === 'offen' && ['rechnung', 'abrechnung'].includes(f.dtype) && (o.date || f.received)) { due = addDays(o.date || f.received, 30); note = 'kein Zahlungsziel: Verzug spätestens 30 Tage nach Zugang (§ 286 Abs. 3 BGB)'; }
@@ -2031,6 +2054,7 @@ function formInner() {
       ${links ? `<div class="erk-sub">Gehört dazu</div>${links}` : ''}</div>`;
   }
   // ---------- Betrag ----------
+  enforceMode(f); const mRule = modeRule(dt);
   const dueHintTxt = f.dueNote && F.auto.has('due') ? `<div class="hint">${esc(f.dueNote)}</div>` : '';
   let money = '';
   if (f.mode !== 'none') {
@@ -2085,7 +2109,7 @@ function formInner() {
     ${f.periodFrom || f.periodTo ? `<div class="grid2"><div></div>${fld('bis', inp('periodTo', f.periodTo, 'type="date"'))}</div>` : ''}
     ${isAppt ? apptBlock : ''}${vtBlock}
     ${frShow ? `<div class="fld"><span>Frist (automatisch berechnet)</span>${frShow}</div>` : ''}</div>
-  <div class="fcard"><h3>${icon('euro')}Betrag</h3>${seg('mode', Object.entries(MODE_SHORT), f.mode)}${money}</div>
+  ${mRule.length === 1 && mRule[0] === 'none' ? '' : `<div class="fcard"><h3>${icon('euro')}Betrag</h3>${seg('mode', mRule.map((k) => [k, modeLabel(dt, k)]), f.mode)}${mRule.length === 1 ? `<div class="hint">Passt immer zur Art „${esc(dtLabel(dt).split(' (')[0])}“.</div>` : ''}${money}</div>`}
   <details class="fcard more" ${F.moreOpen ? 'open' : ''}><summary><h3>${icon('more')}Weitere Angaben<span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">optional</span></h3></summary>
     <div class="grid2">${fld('Eingegangen am', inp('received', f.received, 'type="date"'))}${fld('Aktenzeichen / Nr.', inp('ref', f.ref, 'list="dl-ref"') + dl('dl-ref', suggestions('ref')))}</div>
     ${fr}
@@ -2136,7 +2160,7 @@ async function setField(name, val, commit, el) {
   if (name === 'subId' && val === '__new') { el.value = f.subId; const r = await promptNewSub(f.areaId); if (r) val = r; else return; }
   if (name.startsWith('cf:')) f.custom[name.slice(3)] = val; else f[name] = val;
   F.touched.add(name); F.auto.delete(name); if (el) el.classList.remove('auto');
-  if (name === 'dtype') { f.kind = dtFam(val); }
+  if (name === 'dtype') { f.kind = dtFam(val); enforceMode(f); }
   if (name === 'areaId') {
     const ar = areaById(val);
     if (ar && !subOf(ar.area, f.subId)) { f.subId = ''; F.auto.delete('subId'); F.touched.delete('subId'); const t = F.pages.map((p) => p.ocr || '').join('\n'); const o = analyzeText(t, { noTemplate: true }); if (o.subByArea[val]) { f.subId = o.subByArea[val]; F.auto.add('subId'); } }
@@ -2493,7 +2517,7 @@ function viewSettings() {
   <div class="sec-h"><span>Fristen</span></div>
   <div class="card pad">${fld('Bundesland (für Feiertage bei Fristen)', `<select class="inp" id="setLand">${Object.entries(LAENDER).map(([k, l]) => `<option value="${k}" ${(S.settings.land || '') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
     <div class="small muted">Fällt ein Fristende auf Wochenende oder Feiertag, gilt der nächste Werktag (§ 193 BGB). Kündigungsstichtage werden auf den Werktag davor gelegt.</div></div>
-  <div class="sec-h"><span>Texterkennung & Kamera</span></div>
+  <div class="sec-h"><span>Texterkennung & Kamera</span><button class="infob" data-act="ocrInfo" aria-label="Hinweise zur Texterkennung">i</button></div>
   <div class="card pad">
     ${fld('Texterkennung', `<select class="inp" id="setEngine"><option value="auto" ${(S.settings.ocrEngine || 'auto') === 'auto' ? 'selected' : ''}>Automatisch (Google, sonst lokal)</option><option value="local" ${S.settings.ocrEngine === 'local' ? 'selected' : ''}>Nur lokal (Tesseract)</option></select>`)}
     <div class="small muted" id="gocrState" style="margin:-4px 2px 10px">Google-Erkennung: wird geprüft …</div>
@@ -2516,7 +2540,7 @@ async function mountSettings() {
   $('#setCrop').onchange = (e) => { S.settings.autoCrop = e.target.checked; saveSettings(); };
   $('#setEngine').onchange = (e) => { S.settings.ocrEngine = e.target.value; saveSettings(); };
   $('#setOcrMode').onchange = (e) => { S.settings.ocrMode = e.target.value; saveSettings(); };
-  googleOcrAvailable().then((ok) => { const el = $('#gocrState'); if (el) el.innerHTML = ok ? '✓ Google-Erkennung auf diesem Handy aktiv (läuft auf dem Gerät).' : 'Google-Erkennung nicht aktiv. Einschalten in Chrome: Adresse <b>chrome://flags</b> öffnen → „Experimental Web Platform features“ → Enabled → Chrome neu starten. Bis dahin arbeitet die lokale KI-Erkennung.'; });
+  googleOcrAvailable().then((ok) => { const el = $('#gocrState'); if (el) el.innerHTML = ok ? '✓ Google-Erkennung aktiv' : 'Google-Erkennung nicht aktiv – lokale KI arbeitet (Hinweise unter ⓘ)'; });
   const el = $('#storinfo');
   try {
     const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
@@ -2957,6 +2981,15 @@ const ACT = {
   backup: () => makeBackup(),
   restore: () => $('#inZip').click(),
   prepOcr: () => prepOffline(false),
+  closeSheet: () => closeSheet(),
+  ocrInfo: () => openSheet(`<h2>Hinweise zur Texterkennung</h2><div class="infotxt">
+    <h4>Google-Erkennung einschalten</h4><ol><li>In Chrome die Adresse <b>chrome://flags</b> öffnen</li><li>„Experimental Web Platform features“ suchen → <b>Enabled</b></li><li>Unten „Neu starten“ tippen, Chrome ggf. ganz schließen und neu öffnen</li></ol>
+    <p>Ob sie läuft, steht hier unter „Texterkennung“. Bietet Chrome sie auf dem Handy nicht an, arbeitet automatisch die lokale KI.</p>
+    <h4>Genauigkeit</h4><p><b>Gründlich:</b> 3 Durchgänge, unsichere Zahlen werden nochmals gelesen (ca. 5–7 s pro Seite). <b>Schnell:</b> 1 Durchgang (ca. 2 s).</p>
+    <h4>Gute Fotos</h4><ul><li>Blatt flach hinlegen, gleichmäßiges Licht, keine Schatten</li><li>Ins Bild tippen zum Scharfstellen, auf „scharf“ warten</li><li>Ganze Seite im weißen Rahmen</li></ul>
+    <h4>Lernen</h4><p>Korrigierte Beträge und Absender merkt sich die App und liest sie bei ähnlichen Dokumenten an derselben Stelle.</p>
+    <p class="small muted">Alles läuft auf dem Handy, es wird nichts hochgeladen.</p></div>
+    <div class="actions"><button class="btn" data-act="closeSheet">Verstanden</button></div>`),
   wipe: async () => {
     if (!(await uiConfirm('Alle Daten löschen?', 'Sämtliche Dokumente, Bilder und Einstellungen werden von diesem Gerät gelöscht. Ohne Backup ist das nicht rückgängig zu machen.', 'Weiter', true))) return;
     if (!(await uiConfirm('Wirklich alles löschen?', 'Letzte Bestätigung.', 'Endgültig löschen', true))) return;

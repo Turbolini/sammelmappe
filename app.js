@@ -1,6 +1,6 @@
 /* Sammelmappe – persönliche Dokumentenablage (läuft vollständig auf dem Gerät) */
 'use strict';
-const VERSION = '1.4.0';
+const VERSION = '2.0.0';
 
 /* =========================================================================
    Hilfsfunktionen
@@ -13,64 +13,16 @@ const sid = () => Math.random().toString(36).slice(2, 10);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const abs = (p) => new URL(p, location.href).href;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function norm(s) {
-  return String(s || '').toLowerCase()
-    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
-    .replace(/[ \s]+/g, ' ').trim();
-}
 const eurFmt = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
 const eur = (n) => (n == null || n === '' || isNaN(n)) ? '' : eurFmt.format(n);
-function parseAmount(s) {
-  if (s == null || s === '') return null;
-  if (typeof s === 'number') return s;
-  s = String(s).replace(/€|eur/gi, '').replace(/\s/g, '');
-  if (!s) return null;
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
-  const n = parseFloat(s);
-  return isNaN(n) ? null : Math.round(n * 100) / 100;
-}
 const amtStr = (n) => (n == null || isNaN(n)) ? '' : n.toFixed(2).replace('.', ',');
-const pad = (n) => String(n).padStart(2, '0');
-const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const fromIso = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-const today = () => isoOf(new Date());
-const fmtDate = (s) => { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}.${m}.${y}`; };
-function addDays(s, n) { const d = fromIso(s); d.setDate(d.getDate() + n); return isoOf(d); }
-function addMonths(s, n) { // § 188 Abs. 2, 3 BGB
-  const d = fromIso(s); const day = d.getDate();
-  const t = new Date(d.getFullYear(), d.getMonth() + n, 1);
-  const last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
-  t.setDate(Math.min(day, last)); return isoOf(t);
-}
-const daysUntil = (s) => Math.round((fromIso(s) - fromIso(today())) / 86400000);
-function easter(y) {
-  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25),
-    g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4,
-    l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
-    mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1;
-  return isoOf(new Date(y, mo - 1, da));
-}
-const holCache = {};
-function holidays(y) { // bundeseinheitliche Feiertage
-  if (holCache[y]) return holCache[y];
-  const e = easter(y);
-  return (holCache[y] = new Set([`${y}-01-01`, addDays(e, -2), addDays(e, 1), `${y}-05-01`, addDays(e, 39), addDays(e, 50), `${y}-10-03`, `${y}-12-25`, `${y}-12-26`]));
-}
-function isWorkday(s) { const d = fromIso(s), w = d.getDay(); return w !== 0 && w !== 6 && !holidays(d.getFullYear()).has(s); }
-function nextWorkday(s) { let i = 0; while (!isWorkday(s) && i++ < 10) s = addDays(s, 1); return s; }
-/* Bekanntgabe am 4. Tag nach Aufgabe zur Post (§ 122 Abs. 2 Nr. 1 AO, § 41 Abs. 2 VwVfG, Fassung ab 2025),
-   Monatsfrist (§ 355 AO / § 70 VwGO / § 84 SGG); Fristende am Wochenende/Feiertag -> nächster Werktag. */
-function appealDeadline(dateIso) {
-  if (!dateIso) return null;
-  const bekannt = nextWorkday(addDays(dateIso, 4));
-  return nextWorkday(addMonths(bekannt, 1));
-}
+/* norm, parseAmount, Datums- und Feiertagsfunktionen, Fristen: siehe rules.js */
 
 /* =========================================================================
    Symbole
    ========================================================================= */
 const ICONS = {
+  crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/>',
   landmark: '<path d="M3 21h18"/><path d="M5 21V10M9.5 21V10M14.5 21V10M19 21V10"/><path d="M2.5 10 12 3.5 21.5 10z"/>',
   briefcase: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5.5A2 2 0 0 1 10.5 3.5h3a2 2 0 0 1 2 2V7"/><path d="M3 13h18"/>',
   wallet: '<path d="M19 7.5V5.5a1 1 0 0 0-1-1H5.5a2.5 2.5 0 0 0 0 5H20a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5.5A2.5 2.5 0 0 1 3 17V7"/><circle cx="16.5" cy="14.5" r="1.2"/>',
@@ -138,10 +90,9 @@ const cvars = (c) => { const k = COLORS[c] ? c : 'lavender'; return `--c-bg:var(
    ========================================================================= */
 const FUEL_SUB = ['Tankbelege', 'tankstelle, kraftstoff, super e10, super e5, super plus, diesel, benzin, zapfsäule, adblue, ladesäule, ladevorgang', 'Tankbeleg'];
 const FUEL_FIELDS = [{ name: 'Liter', type: 'number' }, { name: 'Kilometerstand', type: 'number' }];
-const FUEL_BRANDS = [['aral', 'Aral'], ['shell', 'Shell'], ['esso', 'Esso'], ['totalenergies', 'TotalEnergies'], ['total', 'TotalEnergies'], ['jet', 'JET'], ['star', 'star'], ['agip', 'Agip'], ['eni', 'Eni'], ['avia', 'AVIA'], ['hem', 'HEM'], ['orlen', 'ORLEN'], ['bft', 'BFT'], ['raiffeisen', 'Raiffeisen'], ['westfalen', 'Westfalen'], ['omv', 'OMV'], ['q1', 'Q1'], ['tamoil', 'Tamoil'], ['oil!', 'OIL!']];
 const PRESET = [
   { name: 'Steuern & Finanzen', color: 'blue', icon: 'landmark', areas: [
-    { key: 'finanzamt', name: 'Finanzamt', icon: 'landmark', kw: 'finanzamt, steuernummer, einkommensteuer, steuerbescheid, veranlagung, elster, steuer-id, identifikationsnummer, solidaritätszuschlag, kirchensteuer',
+    { key: 'finanzamt', rk: 'steuern', name: 'Finanzamt', icon: 'landmark', kw: 'finanzamt, steuernummer, einkommensteuer, steuerbescheid, veranlagung, elster, steuer-id, identifikationsnummer, solidaritätszuschlag, kirchensteuer',
       senders: 'Finanzamt', subs: [
         ['Steuerbescheide', 'bescheid für, einkommensteuerbescheid, bescheid über einkommensteuer, festsetzung, festgesetzt, erstattung', 'Einkommensteuerbescheid'],
         ['Steuererklärung', 'steuererklärung, übermittlungsprotokoll, elster, anlage n', 'Steuererklärung'],
@@ -151,7 +102,7 @@ const PRESET = [
         ['Sonderausgaben & Spenden', 'zuwendungsbestätigung, spende, spendenquittung, mitgliedsbeitrag', 'Spendenquittung'],
         ['Haushaltsnahe Dienste & Handwerker', 'handwerkerleistung, haushaltsnahe, arbeitskosten, lohnanteil, § 35a', 'Handwerkerrechnung'],
       ] },
-    { key: 'income-beamter', name: 'Besoldung & Dienstherr', icon: 'briefcase', kw: 'bezügemitteilung, besoldung, bezüge, dienstherr, personalnummer, erfahrungsstufe, beamter, beamtin, ernennung, besoldungsgruppe, dienstbezüge',
+    { key: 'income-beamter', rk: 'lohn', name: 'Besoldung & Dienstherr', icon: 'briefcase', kw: 'bezügemitteilung, besoldung, bezüge, dienstherr, personalnummer, erfahrungsstufe, beamter, beamtin, ernennung, besoldungsgruppe, dienstbezüge',
       senders: 'Bezügestelle, Personalstelle, Dienststelle', subs: [
         ['Bezügemitteilungen', 'bezügemitteilung, mitteilung über die bezüge, abrechnung der bezüge, gehaltsmitteilung', 'Bezügemitteilung', true],
         ['Lohnsteuerbescheinigung', 'lohnsteuerbescheinigung, ausdruck der elektronischen lohnsteuerbescheinigung', 'Lohnsteuerbescheinigung'],
@@ -160,7 +111,7 @@ const PRESET = [
         ['Reisekosten & Trennungsgeld', 'reisekosten, trennungsgeld, dienstreise, umzugskosten, reisekostenabrechnung', 'Reisekostenabrechnung'],
         ['Ernennung & Personalakte', 'ernennung, ernennungsurkunde, beurteilung, versetzung, abordnung, dienstzeugnis', 'Schreiben Dienstherr'],
       ] },
-    { name: 'Bank & Depot', icon: 'wallet', kw: 'kontoauszug, depot, sparkasse, volksbank, kapitalerträge, freistellungsauftrag, wertpapier, girokonto, kontostand',
+    { rk: 'bank', name: 'Bank & Depot', icon: 'wallet', kw: 'kontoauszug, depot, sparkasse, volksbank, kapitalerträge, freistellungsauftrag, wertpapier, girokonto, kontostand',
       senders: 'Bank, Sparkasse, Volksbank, Depotbank', subs: [
         ['Kontoauszüge & Abschlüsse', 'kontoauszug, rechnungsabschluss, kontoabschluss', 'Kontoauszug'],
         ['Jahressteuerbescheinigung', 'jahressteuerbescheinigung, steuerbescheinigung, kapitalerträge, verlustbescheinigung', 'Jahressteuerbescheinigung'],
@@ -171,7 +122,7 @@ const PRESET = [
       ] },
   ] },
   { name: 'Gesundheit & Vorsorge', color: 'mint', icon: 'heart', areas: [
-    { key: 'health', name: 'Krankenkasse & Beihilfe', icon: 'heart', kw: 'aok, krankenkasse, krankenversicherung, versichertennummer, beihilfe, pflegeversicherung, bonusprogramm, gesundheitskarte',
+    { key: 'health', rk: 'kv', name: 'Krankenkasse & Beihilfe', icon: 'heart', kw: 'aok, krankenkasse, krankenversicherung, versichertennummer, beihilfe, pflegeversicherung, bonusprogramm, gesundheitskarte',
       senders: 'AOK PLUS, Beihilfestelle', subs: [
         ['Beitragsbescheide', 'beitragsbescheid, beitragssatz, zusatzbeitrag, beitragsbemessung, beitrag', 'Beitragsbescheid'],
         ['Beihilfe-Bescheide', 'beihilfe, pauschale beihilfe, beihilfebescheid, beihilfeantrag', 'Beihilfebescheid', false, 'beihilfe'],
@@ -181,7 +132,7 @@ const PRESET = [
         ['Zuzahlungen & Befreiung', 'zuzahlung, befreiung, belastungsgrenze', 'Zuzahlungsbefreiung'],
         ['Mitgliedschaft & Nachweise', 'mitgliedsbescheinigung, versicherungsbescheinigung, gesundheitskarte, mitgliedschaft', 'Mitgliedsbescheinigung'],
       ] },
-    { name: 'Arzttermine', icon: 'calendar', retain: 6, appt: true, kw: 'praxis, arztpraxis, patient, patientin, sprechstunde, terminbestätigung, terminerinnerung, terminvereinbarung, dr. med, kontrolltermin, impftermin, recall, behandlungstermin, untersuchungstermin, vorsorgeuntersuchung',
+    { rk: 'arzt', name: 'Arzttermine', icon: 'calendar', retain: 6, appt: true, kw: 'praxis, arztpraxis, patient, patientin, sprechstunde, terminbestätigung, terminerinnerung, terminvereinbarung, dr. med, kontrolltermin, impftermin, recall, behandlungstermin, untersuchungstermin, vorsorgeuntersuchung',
       senders: '', subs: [
         ['Hausarzt', 'allgemeinmedizin, hausarzt, hausärztlich, internist, innere medizin', 'Termin Hausarzt'],
         ['Zahnarzt', 'zahnarzt, zahnarztpraxis, zahnärztlich, prophylaxe, zahnreinigung, kieferorthopäd', 'Termin Zahnarzt'],
@@ -189,7 +140,7 @@ const PRESET = [
         ['Therapie', 'physiotherapie, krankengymnastik, ergotherapie, massage, logopädie, osteopath', 'Termin Therapie'],
         ['Sonstige Termine', '', 'Termin'],
       ] },
-    { key: 'altersvorsorge', name: 'Rente & Altersvorsorge', icon: 'sprout', kw: 'rentenversicherung, renteninformation, rentenauskunft, versorgungsauskunft, ruhegehalt, versorgung, riester, rürup, altersvorsorge, versicherungsverlauf',
+    { key: 'altersvorsorge', rk: 'rente', name: 'Rente & Altersvorsorge', icon: 'sprout', kw: 'rentenversicherung, renteninformation, rentenauskunft, versorgungsauskunft, ruhegehalt, versorgung, riester, rürup, altersvorsorge, versicherungsverlauf',
       senders: 'Deutsche Rentenversicherung Bund, Deutsche Rentenversicherung, Versorgungsstelle', subs: [
         ['Renteninformation & Rentenauskunft', 'renteninformation, rentenauskunft', 'Renteninformation'],
         ['Versorgungsauskunft (Beamte)', 'versorgungsauskunft, ruhegehalt, ruhegehaltfähig, versorgungsbezüge', 'Versorgungsauskunft', false, 'versorgungsauskunft'],
@@ -197,7 +148,7 @@ const PRESET = [
         ['Private Vorsorge', 'riester, rürup, private rentenversicherung, betriebliche altersversorgung, standmitteilung, vertragsstand', 'Standmitteilung'],
         ['Zulagen & Bescheinigungen', 'zulage, zulagenantrag, altersvorsorgezulage, bescheinigung nach § 92', 'Zulagenbescheid'],
       ] },
-    { name: 'Versicherungen', icon: 'shield', kw: 'versicherungsschein, police, versicherungsnummer, beitragsrechnung, schadennummer, versicherungsnehmer, versicherungsbeginn',
+    { rk: 'versicherung', name: 'Versicherungen', icon: 'shield', kw: 'versicherungsschein, police, versicherungsnummer, beitragsrechnung, schadennummer, versicherungsnehmer, versicherungsbeginn',
       senders: '', subs: [
         ['Haftpflicht & Diensthaftpflicht', 'haftpflicht, diensthaftpflicht, amtshaftpflicht', 'Haftpflichtversicherung'],
         ['Hausrat', 'hausrat', 'Hausratversicherung'],
@@ -209,7 +160,7 @@ const PRESET = [
       ] },
   ] },
   { name: 'Wohnen & Mobilität', color: 'peach', icon: 'home', areas: [
-    { name: 'Wohnen', icon: 'home', kw: 'mietvertrag, vermieter, nebenkosten, betriebskosten, wohnung, miete, hausverwaltung, heizkosten, rundfunkbeitrag',
+    { rk: 'wohnen', name: 'Wohnen', icon: 'home', kw: 'mietvertrag, vermieter, nebenkosten, betriebskosten, wohnung, miete, hausverwaltung, heizkosten, rundfunkbeitrag',
       senders: 'Vermieter, Hausverwaltung, Stadtwerke, ARD ZDF Deutschlandradio Beitragsservice', subs: [
         ['Mietvertrag & Übergabe', 'mietvertrag, übergabeprotokoll, kaution, wohnungsgeberbestätigung', 'Mietvertrag'],
         ['Nebenkostenabrechnung', 'nebenkostenabrechnung, betriebskostenabrechnung, heizkostenabrechnung, nachzahlung, guthaben', 'Nebenkostenabrechnung'],
@@ -218,7 +169,7 @@ const PRESET = [
         ['Rundfunkbeitrag', 'rundfunkbeitrag, beitragsservice, beitragsnummer', 'Rundfunkbeitrag'],
         ['Schriftverkehr', 'mitteilung, schreiben, ankündigung', 'Schreiben Vermieter'],
       ] },
-    { name: 'Auto & Mobilität', icon: 'car', kw: 'kfz, fahrzeug, kennzeichen, zulassung, tüv, hauptuntersuchung, kraftfahrzeugsteuer, werkstatt, fahrzeugschein, tankstelle, kraftstoff, zapfsäule',
+    { rk: 'auto', name: 'Auto & Mobilität', icon: 'car', kw: 'kfz, fahrzeug, kennzeichen, zulassung, tüv, hauptuntersuchung, kraftfahrzeugsteuer, werkstatt, fahrzeugschein, tankstelle, kraftstoff, zapfsäule',
       senders: 'Hauptzollamt, Zulassungsstelle, Werkstatt, TÜV, DEKRA, Aral, Shell, Esso, TotalEnergies, JET', fields: [{ name: 'Kennzeichen', type: 'text' }, ...FUEL_FIELDS], subs: [
         FUEL_SUB,
         ['Zulassung & Fahrzeugpapiere', 'zulassungsbescheinigung, fahrzeugschein, fahrzeugbrief, zulassung', 'Zulassung'],
@@ -231,7 +182,7 @@ const PRESET = [
       ] },
   ] },
   { name: 'Verträge & Rechnungen', color: 'lavender', icon: 'contract', areas: [
-    { name: 'Verträge', icon: 'contract', kw: 'vertrag, vertragsnummer, laufzeit, mindestlaufzeit, kündigung, auftragsbestätigung, vertragsbestätigung, tarif',
+    { rk: 'abo', name: 'Verträge', icon: 'contract', kw: 'vertrag, vertragsnummer, laufzeit, mindestlaufzeit, kündigung, auftragsbestätigung, vertragsbestätigung, tarif',
       senders: 'Telekom, Vodafone, O2 Telefónica, 1&1, Stadtwerke', subs: [
         ['Mobilfunk', 'mobilfunk, sim, handyvertrag, rufnummer', 'Mobilfunkvertrag'],
         ['Internet & Festnetz', 'dsl, glasfaser, internet, festnetz, router', 'Internetvertrag'],
@@ -240,7 +191,7 @@ const PRESET = [
         ['Kündigungen', 'kündigung, kündigungsbestätigung', 'Kündigungsbestätigung'],
         ['Sonstige Verträge', '', 'Vertrag'],
       ] },
-    { name: 'Rechnungen & Garantien', icon: 'receipt', kw: 'rechnung, rechnungsnummer, rechnungsdatum, quittung, kassenbon, garantie, gewährleistung, lieferschein, bestellnummer',
+    { rk: 'kauf', name: 'Rechnungen & Garantien', icon: 'receipt', kw: 'rechnung, rechnungsnummer, rechnungsdatum, quittung, kassenbon, garantie, gewährleistung, lieferschein, bestellnummer',
       senders: 'Amazon, MediaMarkt, Saturn, OTTO', fields: [{ name: 'Garantie bis', type: 'date' }], subs: [
         ['Elektronik', 'smartphone, laptop, notebook, fernseher, tablet, kopfhörer', 'Rechnung Elektronik'],
         ['Haushalt & Möbel', 'möbel, küche, haushaltsgerät, waschmaschine', 'Rechnung Haushalt'],
@@ -251,7 +202,7 @@ const PRESET = [
       ] },
   ] },
   { name: 'Persönliches', color: 'rose', icon: 'user', areas: [
-    { name: 'Urkunden & Ausweise', icon: 'idcard', noYears: true, kw: 'urkunde, geburtsurkunde, personalausweis, reisepass, führerschein, meldebescheinigung, standesamt',
+    { rk: 'ausweise', name: 'Urkunden & Ausweise', icon: 'idcard', noYears: true, kw: 'urkunde, geburtsurkunde, personalausweis, reisepass, führerschein, meldebescheinigung, standesamt',
       senders: 'Standesamt, Bürgeramt, Fahrerlaubnisbehörde', subs: [
         ['Ausweise (Kopien)', 'personalausweis, reisepass', 'Personalausweis (Kopie)'],
         ['Urkunden', 'geburtsurkunde, urkunde, standesamt, heiratsurkunde', 'Urkunde'],
@@ -273,24 +224,38 @@ const KIND_ICON = { dok: 'file', bescheid: 'landmark', rechnung: 'receipt', vert
 const MODE = { none: 'Kein Geld', pay: 'Ich zahle', refund: 'Erstattung beantragen', credit: 'Ich bekomme Geld' };
 const MODE_SHORT = { none: 'Ohne', pay: 'Zahlung', refund: 'Erstattung', credit: 'Gutschrift' };
 const STATUS = {
-  pay: [['offen', 'Offen'], ['bezahlt', 'Bezahlt'], ['widerspruch', 'Einspruch/Widerspruch'], ['erledigt', 'Erledigt']],
+  pay: [['offen', 'Offen'], ['lastschrift', 'Wird abgebucht'], ['bezahlt', 'Bezahlt'], ['widerspruch', 'Einspruch/Widerspruch'], ['erledigt', 'Erledigt']],
   refund: [['offen', 'Noch einreichen'], ['eingereicht', 'Eingereicht'], ['teilweise', 'Teilweise erstattet'], ['erstattet', 'Erstattet'], ['abgelehnt', 'Abgelehnt']],
   credit: [['erwartet', 'Erwartet'], ['erhalten', 'Erhalten'], ['widerspruch', 'Einspruch/Widerspruch']],
 };
 const OPEN_STATES = { pay: ['offen', 'widerspruch'], refund: ['offen', 'eingereicht'], credit: ['erwartet', 'widerspruch'] };
-const STATUS_CLS = { offen: 'warn', eingereicht: 'info', erwartet: 'info', widerspruch: 'rose', bezahlt: 'ok', erstattet: 'ok', erhalten: 'ok', erledigt: 'ok', teilweise: 'pur', abgelehnt: 'bad' };
-const NOTICE = { '': '–', '0': 'jederzeit / keine', '2w': '2 Wochen', '1m': '1 Monat', '3m': '3 Monate', '6m': '6 Monate', '12m': '12 Monate' };
+const STATUS_CLS = { lastschrift: 'info', offen: 'warn', eingereicht: 'info', erwartet: 'info', widerspruch: 'rose', bezahlt: 'ok', erstattet: 'ok', erhalten: 'ok', erledigt: 'ok', teilweise: 'pur', abgelehnt: 'bad' };
+const NOTICE = { '': '–', '0': 'jederzeit / keine', '2w': '2 Wochen', '4w': '4 Wochen', '6w': '6 Wochen', '1m': '1 Monat', '2m': '2 Monate', '3m': '3 Monate', '6m': '6 Monate', '12m': '12 Monate' };
 const INTERVAL = { m: ['monatlich', 1], q: ['vierteljährlich', 3], h: ['halbjährlich', 6], y: ['jährlich', 12], once: ['einmalig', 0] };
 const SUGG_LABEL = { title: 'Titel', sender: 'Absender', ref: 'Aktenzeichen / Nummer', tag: 'Schlagwörter' };
 
 const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
 const buildSub = ([name, kw, t, monthly, key]) => ({ id: sid(), name, keywords: splitList(kw), t: t || '', monthly: !!monthly, key: key || '' });
+/* Bereiche aus dem Regelwerk, die erst beim ersten passenden Dokument angelegt werden */
+const VAREAS = {
+  behoerde: { group: 'Persönliches', name: 'Behörden & Ämter', icon: 'building', subs: [['Gebühren & Bescheide', 'gebührenbescheid, gebühr, kassenzeichen', 'Gebührenbescheid'], ['Bußgeld & Verwarnungen', 'bußgeld, verwarnungsgeld, anhörungsbogen, ordnungswidrigkeit', 'Bußgeldbescheid'], ['Meldewesen & Sonstiges', 'melderegister, meldebescheinigung, bürgeramt', 'Schreiben Behörde']] },
+  familie: { group: 'Persönliches', name: 'Familie & Kinder', icon: 'user', subs: [['Kindergeld', 'kindergeld, familienkasse, kindergeldnummer, kinderzuschlag', 'Kindergeldbescheid'], ['Elterngeld', 'elterngeld, elterngeldstelle', 'Elterngeldbescheid'], ['Kita & Schule', 'kita, elternbeitrag, betreuungsvertrag, schule, schulbescheinigung', 'Kita-Beitragsbescheid'], ['Sonstiges Familie', '', 'Schreiben Familie']] },
+  pflege: { group: 'Gesundheit & Vorsorge', name: 'Pflege', icon: 'heart', subs: [['Pflegegrad & Begutachtung', 'pflegegrad, begutachtung, gutachten, medizinischer dienst', 'Bescheid Pflegegrad'], ['Pflegeleistungen', 'pflegegeld, pflegesachleistung, entlastungsbetrag, verhinderungspflege', 'Leistungsbescheid Pflege']] },
+  behinderung: { group: 'Gesundheit & Vorsorge', name: 'Behinderung & Teilhabe', icon: 'idcard', subs: [['Feststellung GdB', 'grad der behinderung, gdb, feststellungsbescheid, merkzeichen', 'Feststellungsbescheid'], ['Ausweis & Nachteilsausgleich', 'schwerbehindertenausweis, nachteilsausgleich, gleichstellung', 'Schwerbehindertenausweis']] },
+  sozial: { group: 'Steuern & Finanzen', name: 'Arbeit & Sozialleistungen', icon: 'briefcase', subs: [['Bewilligungen', 'bewilligungsbescheid, bewilligt, weiterbewilligung', 'Bewilligungsbescheid'], ['Änderung & Aufhebung', 'änderungsbescheid, aufhebungsbescheid, erstattungsbescheid', 'Aufhebungsbescheid'], ['Wohngeld', 'wohngeld', 'Wohngeldbescheid'], ['Schriftverkehr', 'meldeaufforderung, mitwirkung, einladung', 'Schreiben Leistungsträger']] },
+  bafoeg: { group: 'Persönliches', name: 'Ausbildung & BAföG', icon: 'grad', subs: [['BAföG & Rückzahlung', 'bafög, darlehen, rückzahlungsbescheid, feststellungsbescheid', 'BAföG-Bescheid'], ['Studienbescheinigungen', 'immatrikulationsbescheinigung, studienbescheinigung, semesterbeitrag', 'Studienbescheinigung']] },
+  kommunal: { group: 'Wohnen & Mobilität', name: 'Kommunale Abgaben', icon: 'building', subs: [['Grundsteuer & Grundbesitzabgaben', 'grundsteuer, grundbesitzabgaben', 'Grundsteuerbescheid'], ['Abfall & Wasser', 'abfallgebühren, müllgebühren, wassergebühren, abwassergebühren, straßenreinigung', 'Abgabenbescheid'], ['Hundesteuer & Sonstiges', 'hundesteuer, zweitwohnungsteuer', 'Hundesteuerbescheid']] },
+  inkasso: { group: 'Verträge & Rechnungen', name: 'Inkasso & Vollstreckung', icon: 'alert', subs: [['Inkasso', 'inkasso, forderungsaufstellung, hauptforderung', 'Inkassoschreiben'], ['Mahnbescheid & Vollstreckung', 'mahnbescheid, vollstreckungsbescheid, gerichtsvollzieher, pfändung', 'Vollstreckungsbescheid']] },
+  reisen: { group: 'Wohnen & Mobilität', name: 'Reisen & Tickets', icon: 'plane', subs: [['Tickets & Buchungen', 'fahrkarte, flugticket, buchungsbestätigung, reisebestätigung, deutschlandticket', 'Buchungsbestätigung'], ['Fahrgastrechte & Erstattungen', 'fahrgastrechte, verspätung, entschädigung, erstattung', 'Fahrgastrechte']] },
+  dienst: { group: 'Steuern & Finanzen', name: 'Dienst & Personal', icon: 'briefcase', subs: [['Ernennung & Personalakte', 'ernennung, ernennungsurkunde, beförderung, versetzung, abordnung, beurteilung', 'Schreiben Dienstherr'], ['Reisekosten & Trennungsgeld', 'reisekosten, trennungsgeld, dienstreise, umzugskosten', 'Reisekostenabrechnung'], ['Dienstunfall', 'dienstunfall', 'Dienstunfall']] },
+};
+const RK_OF_NAME = { 'Finanzamt': 'steuern', 'Besoldung & Dienstherr': 'lohn', 'Gehalt & Arbeitgeber': 'lohn', 'Selbstständigkeit': 'lohn', 'Versorgung & Pension': 'lohn', 'Rente': 'renteIncome', 'Bank & Depot': 'bank', 'Krankenkasse & Beihilfe': 'kv', 'Krankenkasse': 'kv', 'Arzttermine': 'arzt', 'Rente & Altersvorsorge': 'rente', 'Altersvorsorge': 'rente', 'Versicherungen': 'versicherung', 'Wohnen': 'wohnen', 'Auto & Mobilität': 'auto', 'Verträge': 'abo', 'Rechnungen & Garantien': 'kauf', 'Urkunden & Ausweise': 'ausweise' };
 function buildArea(a) {
-  return { id: sid(), key: a.key || '', name: a.name, icon: a.icon, useYears: !a.noYears, retainMonths: a.retain || 0, appt: !!a.appt,
+  return { id: sid(), key: a.key || '', rk: a.rk || '', name: a.name, icon: a.icon, useYears: !a.noYears, retainMonths: a.retain || 0, appt: !!a.appt,
     keywords: splitList(a.kw), senders: splitList(a.senders), fields: clone(a.fields || []), subs: a.subs.map(buildSub) };
 }
 function seedStructure() {
-  return { v: 3, groups: PRESET.map((g) => ({ id: sid(), name: g.name, color: g.color, icon: g.icon, areas: g.areas.map(buildArea) })) };
+  return { v: 4, groups: PRESET.map((g) => ({ id: sid(), name: g.name, color: g.color, icon: g.icon, areas: g.areas.map(buildArea) })) };
 }
 
 /* =========================================================================
@@ -304,7 +269,7 @@ const PROFILES = {
   pension: { label: 'Im Ruhestand (Pension)', icon: 'sun', desc: 'Versorgungsbezüge, Beihilfe' },
 };
 const INCOME_AREAS = {
-  angestellt: { key: 'income-angestellt', name: 'Gehalt & Arbeitgeber', icon: 'briefcase', kw: 'gehaltsabrechnung, entgeltabrechnung, lohnabrechnung, verdienstabrechnung, arbeitgeber, arbeitsvertrag, personalabteilung, sozialversicherung, bruttoentgelt, lohnsteuerbescheinigung',
+  angestellt: { key: 'income-angestellt', rk: 'lohn', name: 'Gehalt & Arbeitgeber', icon: 'briefcase', kw: 'gehaltsabrechnung, entgeltabrechnung, lohnabrechnung, verdienstabrechnung, arbeitgeber, arbeitsvertrag, personalabteilung, sozialversicherung, bruttoentgelt, lohnsteuerbescheinigung',
     senders: 'Arbeitgeber, Personalabteilung', subs: [
       ['Gehaltsabrechnungen', 'gehaltsabrechnung, entgeltabrechnung, lohnabrechnung, verdienstabrechnung, abrechnung der brutto', 'Gehaltsabrechnung', true],
       ['Lohnsteuerbescheinigung', 'lohnsteuerbescheinigung, ausdruck der elektronischen lohnsteuerbescheinigung', 'Lohnsteuerbescheinigung'],
@@ -313,7 +278,7 @@ const INCOME_AREAS = {
       ['Bescheinigungen & Zeugnisse', 'arbeitgeberbescheinigung, verdienstbescheinigung, arbeitsbescheinigung, zwischenzeugnis', 'Arbeitgeberbescheinigung'],
       ['Reisekosten & Spesen', 'reisekosten, spesen, dienstreise, fahrtkostenerstattung', 'Reisekostenabrechnung'],
     ] },
-  selbst: { key: 'income-selbst', name: 'Selbstständigkeit', icon: 'receipt', kw: 'umsatzsteuer, umsatzsteuer-voranmeldung, gewerbe, gewerbeanmeldung, ihk, handwerkskammer, kleinunternehmer, ust-idnr, betriebsausgaben, honorar',
+  selbst: { key: 'income-selbst', rk: 'lohn', name: 'Selbstständigkeit', icon: 'receipt', kw: 'umsatzsteuer, umsatzsteuer-voranmeldung, gewerbe, gewerbeanmeldung, ihk, handwerkskammer, kleinunternehmer, ust-idnr, betriebsausgaben, honorar',
     senders: 'IHK, Handwerkskammer, Gewerbeamt', subs: [
       ['Ausgangsrechnungen', 'rechnung an, honorarrechnung, leistungszeitraum, zahlbar an', 'Ausgangsrechnung'],
       ['Eingangsrechnungen & Belege', 'rechnung, quittung, beleg, betriebsausgabe', 'Betriebsausgabe'],
@@ -322,7 +287,7 @@ const INCOME_AREAS = {
       ['Buchhaltung & Gewinnermittlung', 'einnahmen-überschuss-rechnung, eür, gewinnermittlung, jahresabschluss, buchhaltung, steuerberater', 'Gewinnermittlung'],
       ['Kundenverträge & Aufträge', 'auftrag, angebot, auftragsbestätigung, rahmenvertrag', 'Auftrag'],
     ] },
-  rente: { key: 'income-rente', name: 'Rente', icon: 'sprout', kw: 'rentenbescheid, rentenanpassung, rentenbezug, rentenzahlung, renten service, rentenversicherung, rentnerin, rentner, krankenversicherung der rentner, rentenbezugsmitteilung',
+  rente: { key: 'income-rente', rk: 'renteIncome', name: 'Rente', icon: 'sprout', kw: 'rentenbescheid, rentenanpassung, rentenbezug, rentenzahlung, renten service, rentenversicherung, rentnerin, rentner, krankenversicherung der rentner, rentenbezugsmitteilung',
     senders: 'Deutsche Rentenversicherung, Renten Service der Deutschen Post', subs: [
       ['Rentenbescheide', 'rentenbescheid, bescheid über, rente wegen alters, altersrente, witwenrente, hinterbliebenenrente', 'Rentenbescheid'],
       ['Rentenanpassung', 'rentenanpassung, anpassung der rente, mitteilung über die anpassung', 'Rentenanpassung'],
@@ -330,7 +295,7 @@ const INCOME_AREAS = {
       ['Betriebs- & Zusatzrenten', 'betriebsrente, zusatzversorgung, vbl, betriebliche altersversorgung, zusatzrente', 'Betriebsrente'],
       ['Kranken- & Pflegeversicherung der Rentner', 'krankenversicherung der rentner, kvdr, beitragszuschuss, pflegeversicherung', 'KVdR'],
     ] },
-  pension: { key: 'income-pension', name: 'Versorgung & Pension', icon: 'sun', kw: 'versorgungsbezüge, ruhegehalt, versorgungsempfänger, festsetzung der versorgungsbezüge, ruhestand, pension, versorgungsstelle',
+  pension: { key: 'income-pension', rk: 'lohn', name: 'Versorgung & Pension', icon: 'sun', kw: 'versorgungsbezüge, ruhegehalt, versorgungsempfänger, festsetzung der versorgungsbezüge, ruhestand, pension, versorgungsstelle',
     senders: 'Versorgungsstelle, Bezügestelle', subs: [
       ['Mitteilungen Versorgungsbezüge', 'mitteilung über die versorgungsbezüge, bezügemitteilung, versorgungsbezüge', 'Mitteilung Versorgungsbezüge', true],
       ['Festsetzung Ruhegehalt', 'festsetzung, ruhegehalt, ruhegehaltssatz, ruhegehaltfähige dienstzeit', 'Festsetzung Ruhegehalt'],
@@ -421,6 +386,10 @@ async function migrateStructure() {
     }
     st.v = 3; changed = true;
   }
+  if ((st.v || 1) < 4) { // v2.0: Zuordnung zu den Bereichen des Regelwerks
+    for (const g of st.groups) for (const a of g.areas) if (!a.rk && RK_OF_NAME[a.name] && !st.groups.some((g2) => g2.areas.some((x) => x.rk === RK_OF_NAME[a.name]))) a.rk = RK_OF_NAME[a.name];
+    st.v = 4; changed = true;
+  }
   if (changed) await saveStructure();
 }
 
@@ -469,8 +438,26 @@ const isPreview = window.self !== window.top || /claude|anthropic/i.test(locatio
 const groups = () => S.structure.groups;
 function areaById(id) {
   if (!id) return null;
+  if (id.startsWith('v:')) return vArea(id.slice(2));
   for (const g of groups()) for (const a of g.areas) if (a.id === id) return { area: a, group: g };
   return null;
+}
+/* Noch nicht angelegter Bereich aus dem Regelwerk (wird beim Speichern erstellt) */
+const VCACHE = {};
+function vArea(key) {
+  const def = VAREAS[key]; if (!def) return null;
+  const g = groups().find((x) => x.name === def.group) || groups()[groups().length - 1];
+  const a = VCACHE[key] ||= { id: 'v:' + key, rk: key, name: def.name, icon: def.icon, useYears: true, keywords: [], senders: [], fields: [], virtual: true,
+    subs: def.subs.map(([n, kw, t], i) => ({ id: `v:${key}:${i}`, name: n, keywords: splitList(kw), t })) };
+  return { area: a, group: g };
+}
+async function materializeArea(vid, vsub) {
+  const key = vid.slice(2); const def = VAREAS[key]; if (!def) return { areaId: null, subId: null };
+  const ex = allAreas().find((x) => x.area.rk === key); if (ex) return { areaId: ex.area.id, subId: (vsub && ex.area.subs[+vsub.split(':')[2]] || {}).id || null };
+  const g = groups().find((x) => x.name === def.group) || groups()[groups().length - 1];
+  const a = { ...buildArea({ name: def.name, icon: def.icon, kw: '', senders: '', subs: def.subs }), rk: key };
+  g.areas.push(a); await saveStructure();
+  return { areaId: a.id, subId: vsub ? (a.subs[+vsub.split(':')[2]] || {}).id || null : null };
 }
 const groupById = (id) => groups().find((g) => g.id === id) || null;
 const subOf = (area, sid_) => (area && sid_ ? area.subs.find((s) => s.id === sid_) : null);
@@ -480,7 +467,8 @@ function docYear(d) {
   if (d.year) return +d.year;
   return d.date ? +d.date.slice(0, 4) : null;
 }
-const mainOpen = (d) => !!(d.mode && d.mode !== 'none' && (OPEN_STATES[d.mode] || []).includes(d.status));
+const mainOpen = (d) => !!(d.mode && d.mode !== 'none' && !d.superseded && (OPEN_STATES[d.mode] || []).includes(d.status));
+const docType = (d) => d.dtype || ({ bescheid: 'bescheid', rechnung: 'rechnung', vertrag: 'vertrag' })[d.kind] || 'dok';
 const instOpen = (d) => (d.installments || []).filter((i) => !i.paid);
 const isOpen = (d) => mainOpen(d) || instOpen(d).length > 0;
 const statusLabel = (d) => { const l = (STATUS[d.mode] || []).find((x) => x[0] === d.status); return l ? l[1] : ''; };
@@ -488,18 +476,48 @@ const nDok = (n) => `${n} Dokument${n === 1 ? '' : 'e'}`;
 const docsOfArea = (aid) => S.docs.filter((d) => d.areaId === aid);
 const byDateDesc = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.created || 0) - (a.created || 0);
 function cancelBy(d) {
-  if (d.kind !== 'vertrag' || !d.cEnd || !d.cNotice || d.cNotice === '0') return null;
-  const n = parseInt(d.cNotice, 10);
-  return d.cNotice.endsWith('w') ? addDays(d.cEnd, -7 * n) : addMonths(d.cEnd, -n);
+  if (d.kind !== 'vertrag') return null;
+  const r = rxCancel(d); return r ? r.date : null;
 }
 function monthlyCost(d) {
   if (d.cCost == null) return null;
   const iv = INTERVAL[d.cInterval || 'm'];
   return iv && iv[1] ? d.cCost / iv[1] : null;
 }
+/* Dokument mit allen Angaben, die die Fristregeln brauchen */
+function lawOf(d) {
+  if (d.law) return d.law;
+  const ar = areaById(d.areaId); const k = ar ? ar.area.key || '' : ''; const rk = ar ? ar.area.rk || '' : '';
+  return rxLaw(rk === 'steuern' || k === 'finanzamt' ? 'steuern' : rk === 'kv' || k === 'health' ? 'kv' : rk === 'rente' ? 'rente' : rk, null, docType(d));
+}
+function rulesDoc(d) {
+  const ar = areaById(d.areaId); const a = ar ? ar.area : null; const s = a ? subOf(a, d.subId) : null;
+  return { ...d, dtype: docType(d), law: lawOf(d), kaufbeleg: !!(a && a.rk === 'kauf' && ['rechnung', 'kassenbon'].includes(docType(d))), fuel: !!(s && s.name === 'Tankbelege'),
+    warranty: d.custom && d.custom['Garantie bis'], rid: a ? a.rk : '' };
+}
 function appealOf(d) {
-  if (d.kind !== 'bescheid' || d.appealWatch === false) return null;
-  return d.appealDue || appealDeadline(d.date);
+  if (d.appealWatch === false || d.superseded || d.kind !== 'bescheid') return null;
+  const r = rxAppeal(rulesDoc(d)); return r ? r.date : null;
+}
+/* Fristen eines Dokuments: Zahlung, Raten, Termin, eigene Datumsfelder und die Fristen aus dem Regelwerk */
+function docDeadlines(d, all = false) {
+  const out = []; const t0 = today(); const R = rulesDoc(d);
+  const push = (x) => out.push({ ...x, d, key: x.key || x.type + '|' + x.date + (x.i != null ? '|' + x.i : '') });
+  if (d.superseded && !all) return out;
+  if (mainOpen(d) && d.due) push({ date: d.due, type: calType(d), amount: d.amount, task: true, basis: d.dueNote || '' });
+  if (d.mode === 'pay' && d.status === 'lastschrift' && d.due) push({ date: d.due, type: 'Abbuchung', amount: d.amount, task: d.due >= t0, basis: 'SEPA-Lastschrift: Kontodeckung zum Abbuchungstag' });
+  if ((!d.mode || d.mode === 'none') && d.due && (!d.dueDone || all)) push({ date: d.due, type: 'Frist', task: !d.dueDone, basis: d.dueNote || '' });
+  (d.installments || []).forEach((it, i) => { if ((!it.paid || all) && it.date) push({ date: it.date, type: 'Rate fällig', amount: it.amount, i, task: !it.paid }); });
+  if (d.apptDate && (d.apptDate >= t0 || all)) push({ date: d.apptDate, time: d.apptTime, type: 'Termin', task: d.apptDate >= t0 });
+  for (const x of rxLegal(R)) {
+    if (x.type === 'Einspruch/Widerspruch bis' || /^Einspruch bis|^Widerspruch/.test(x.type)) { if (d.appealWatch === false || d.kind !== 'bescheid') continue; x.task = !d.reviewed && !d.appealFiled; }
+    if (x.type === 'Kündigen bis' && d.kind !== 'vertrag') continue;
+    if (x.date && x.date < t0) x.task = false; // abgelaufene Rechtsfristen sind keine Aufgabe mehr
+    if (x.date || all) push(x);
+  }
+  const ar = areaById(d.areaId);
+  if (ar) for (const cf of ar.area.fields || []) if (cf.type === 'date') { const v = d.custom && d.custom[cf.name]; if (v && (v >= t0 || all)) push({ date: v, type: cf.name, task: true }); }
+  return out;
 }
 
 /* =========================================================================
@@ -559,6 +577,7 @@ function retentionOf(d) {
 }
 async function housekeeping() {
   let moved = 0;
+  for (const d of S.docs) if (d.mode === 'pay' && d.status === 'lastschrift' && d.due && d.due < today() && docType(d) !== 'inkasso') { d.status = 'bezahlt'; d.doneDate = d.due; await saveDoc(d); }
   for (const d of [...S.docs]) { const r = retentionOf(d); if (r && r.until < today() && !isOpen(d)) { await trashDoc(d, true); moved++; } }
   for (const d of [...S.trash]) if (Date.now() - d.trashed > TRASH_DAYS * 86400000) await purgeDoc(d.id);
   if (moved) { toast(`${moved} abgelaufene${moved === 1 ? 's Dokument' : ' Dokumente'} aussortiert (Papierkorb)`, { label: 'Ansehen', fn: () => go('#/trash') }); if (!location.hash || location.hash === '#/') render(); }
@@ -597,16 +616,14 @@ function enhanceCanvas(c) { // „Scan-Optik“: Graustufen + Kontrast strecken,
   }
   ctx.putImageData(im, 0, 0);
 }
-async function processImage(src, rot = 0, enhance = false) {
-  const bmp = await createImageBitmap(src);
-  let w = bmp.width, h = bmp.height; const sc = Math.min(1, 2200 / Math.max(w, h));
-  w = Math.round(w * sc); h = Math.round(h * sc);
-  const r = ((rot % 360) + 360) % 360;
-  const c = document.createElement('canvas');
-  c.width = r % 180 ? h : w; c.height = r % 180 ? w : h;
-  const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high';
-  ctx.translate(c.width / 2, c.height / 2); ctx.rotate(r * Math.PI / 180); ctx.drawImage(bmp, -w / 2, -h / 2, w, h);
-  if (bmp.close) bmp.close();
+/* Bild aufbereiten: zuschneiden bzw. entzerren (scan.js), drehen, optional Scan-Optik */
+async function processImage(src, rot = 0, enhance = false, crop = null) {
+  const base = await scanRender(src, crop);
+  const r = ((rot % 360) + 360) % 360; let c = base;
+  if (r) {
+    c = document.createElement('canvas'); c.width = r % 180 ? base.height : base.width; c.height = r % 180 ? base.width : base.height;
+    const ctx = c.getContext('2d'); ctx.translate(c.width / 2, c.height / 2); ctx.rotate(r * Math.PI / 180); ctx.drawImage(base, -base.width / 2, -base.height / 2);
+  }
   if (enhance) enhanceCanvas(c);
   const blob = await canvasBlob(c, 'image/jpeg', 0.82);
   const thumb = await makeThumb(c);
@@ -652,8 +669,11 @@ async function ingestFile(file) {
   }
   if (/^image\//.test(file.type || '') || /\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name || '')) {
     try {
-      const r = await processImage(file);
-      return { key: sid(), blob: r.blob, src: r.blob, rot: 0, enh: false, type: 'image/jpeg', name: (file.name || 'Seite').replace(/\.\w+$/, '') + '.jpg', thumb: r.thumb, dirty: true };
+      let crop = null, mode = '';
+      if (S.settings.autoCrop !== false) { try { const d = await scanDetectBlob(file, file._frame || null); if (d) { crop = d.quad ? { quad: d.quad } : { rect: d.rect }; mode = d.mode; } } catch (e) { console.warn('Zuschnitt', e); } }
+      else if (file._frame) { crop = { rect: file._frame }; mode = 'frame'; }
+      const r = await processImage(file, 0, false, crop);
+      return { key: sid(), blob: r.blob, src: file, rot: 0, enh: false, quad: crop && crop.quad || null, rect: crop && crop.rect || null, crop: mode, type: 'image/jpeg', name: (file.name || 'Seite').replace(/\.\w+$/, '') + '.jpg', thumb: r.thumb, dirty: true };
     } catch (e) { console.warn('Bild nicht lesbar, wird als Datei abgelegt', e); }
   }
   return { key: sid(), blob: file, src: file, type: file.type || 'application/octet-stream', name: file.name || 'Datei', thumb: null, generic: true, dirty: true };
@@ -723,10 +743,14 @@ async function refreshDocOcr(docId, fillEmpty) {
   d.ocrState = recs.every((r) => r && r.ocr != null) ? 'done' : 'pending';
   if (fillEmpty && d.ocrState === 'done' && d.ocr) {
     learnPlacement(d, true);
-    const a = analyzeText(d.ocr);
+    const a = analyzeText(d.ocr, { noTemplate: true });
     if (!d.sender && a.sender) d.sender = a.sender;
     if (!d.ref && a.ref) d.ref = a.ref;
     if (!d.date && a.date) d.date = a.date;
+    if (!d.ids || !Object.keys(d.ids).length) d.ids = a.ids || {};
+    if ((!d.dtype || d.dtype === 'dok') && a.dtype && a.typeConf >= AUTO_K) { d.dtype = a.dtype; d.kind = dtFam(a.dtype); }
+    if (!(d.marks || []).length && (a.marks || []).length) { d.marks = a.marks; if (marksTax(a.marks)) d.tax = true; }
+    if (!d.law && a.law) d.law = a.law;
   }
   await saveDoc(d);
   if (location.hash === '#/d/' + docId) render();
@@ -746,17 +770,15 @@ async function resumePendingOcr() {
 }
 
 /* =========================================================================
-   Automatische Erkennung aus dem Text
+   Automatische Erkennung (Regelwerk in rules.js) + Lernen aus abgelegten Dokumenten
    ========================================================================= */
-const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const kwCache = new Map();
 function hasKw(t, k) {
   const nk = norm(k); if (!nk) return false;
-  if (nk.length >= 6) return t.includes(nk);
-  let re = kwCache.get(nk); if (!re) { re = new RegExp('(^|[^a-z0-9])' + reEsc(nk) + '($|[^a-z0-9])'); kwCache.set(nk, re); }
+  if (!t.includes(nk)) return false;
+  let re = kwCache.get(nk); if (!re) { re = new RegExp('(^|[^a-z0-9])' + reEsc(nk) + (nk.length >= 6 ? '' : '($|[^a-z0-9])')); kwCache.set(nk, re); }
   return re.test(t);
 }
-/* Lernen aus abgelegten Dokumenten: Absender und typische Wörter je Ablageort */
 const STOP = new Set(('aber alle allem allen aller alles also andere anderen auch auf aus bei beim bereits bitte damit dann darf darum dass dein deine dem den denen denn der deren des dessen die dies diese diesem diesen dieser dieses doch dort durch eine einem einen einer eines einige euch euer fuer gegen gemaess hatte hatten hier hinter ihnen ihr ihre ihrem ihren ihrer ihres immer jede jedem jeden jeder jedes jetzt kann koennen kein keine keinem keinen keiner muss muessen nach neben nicht noch nur oder ohne seid sein seine seinem seinen seiner seit sich sie sind soll sollen sowie ueber unter unser unsere vom von vor waehrend war waren warum was weil welche wenn werden wieder wird wir wurde wurden zum zur zwischen sehr geehrte geehrter damen herren freundlichen gruessen telefon telefax email internet seite datum strasse postfach bankverbindung konto mail info hinweis hinweise unsere ihres koennten moechten erhalten mitteilen').split(' '));
 function tokens(text) {
   const out = new Set();
@@ -766,6 +788,7 @@ function tokens(text) {
   }
   return [...out];
 }
+function saveLearn() { DB.put('kv', S.learn, 'learn').catch(console.warn); }
 function learnPlacement(d, wordsOnly) {
   if (!d.areaId) return;
   const L = S.learn; const key = d.areaId + '|' + (d.subId || '');
@@ -777,233 +800,241 @@ function learnPlacement(d, wordsOnly) {
     const m = (L.w[key] ||= {}); for (const w of tokens(d.ocr)) m[w] = (m[w] || 0) + 1;
     const ent = Object.entries(m); if (ent.length > 700) { ent.sort((a, b) => b[1] - a[1]); L.w[key] = Object.fromEntries(ent.slice(0, 500)); }
   }
-  DB.put('kv', S.learn, 'learn').catch(console.warn);
+  saveLearn();
 }
 function learnedScores(text, t) {
-  const L = S.learn; const res = {}; const why = {};
+  const L = S.learn; const res = {}; const why = {}; let top = null;
   const keys = Object.keys(L.n).filter((k) => areaById(k.split('|')[0]));
-  if (!keys.length) return { res, why };
-  // bekannte Absender im Text
+  if (!keys.length) return { res, why, top };
   for (const [s, m] of Object.entries(L.s)) {
     if (s.length < 5 || !hasKw(t, s)) continue;
     const tot = Object.values(m).reduce((a, b) => a + b, 0);
-    for (const [k, c] of Object.entries(m)) { if (!keys.includes(k)) continue; res[k] = (res[k] || 0) + 6 * c / tot + 2 * Math.log2(1 + c); (why[k] ||= []).push(`Absender schon ${c}× hier abgelegt`); }
+    for (const [k, c] of Object.entries(m)) {
+      if (!keys.includes(k)) continue; res[k] = (res[k] || 0) + 6 * c / tot + 2 * Math.log2(1 + c); (why[k] ||= []).push(`Absender schon ${c}× hier abgelegt`);
+      if (c / tot >= 0.6 && (!top || c > top.c)) top = { k, c, s };
+    }
   }
-  // ähnlicher Inhalt
-  const words = tokens(text); if (!words.length) return { res, why };
+  const words = tokens(text); if (!words.length) return { res, why, top };
   const df = {}; for (const k of keys) { const m = L.w[k]; if (m) for (const w of words) if (m[w]) df[w] = (df[w] || 0) + 1; }
   for (const k of keys) {
     const m = L.w[k]; if (!m) continue; const n = L.n[k] || 1; let sc = 0, hits = 0;
     for (const w of words) { const c = m[w]; if (!c) continue; hits++; sc += (Math.min(c, n) / n) * Math.log(1 + keys.length / df[w]); }
     if (hits >= 4) { const v = Math.min(8, sc * 0.5); res[k] = (res[k] || 0) + v; if (v >= 2) (why[k] ||= []).push('ähnlich wie frühere Dokumente'); }
   }
-  return { res, why };
+  return { res, why, top };
 }
-
-const NUMW = { ein: 1, eine: 1, einem: 1, einer: 1, zwei: 2, drei: 3, vier: 4, fuenf: 5, sechs: 6, sieben: 7, acht: 8, zehn: 10, zwoelf: 12, vierzehn: 14, einundzwanzig: 21, dreissig: 30 };
-const kwW = (k) => { const n = norm(k).length; return n >= 15 ? 4 : n > 8 ? 3 : 2; };
-const ORG = /gmbh|\bag\b|\bkg\b|e\.\s?v\.|praxis|\bdr\.|stadtwerke|versicherung|bank|sparkasse|amt\b|kasse|verwaltung|service|zentrum|klinik|hochschule|universit|landes|bundes|stadt |gemeinde|kreis|rechtsanw|kanzlei|werke\b|telekom|vodafone|\bsteuerberat/i;
-function analyzeText(text) {
-  const out = { subByArea: {}, candidates: [] };
-  if (!text || text.replace(/\s/g, '').length < 15) return out;
-  const t = norm(text); const lines = text.split(/\n/);
-
-  // ---------- Absender ----------
-  const fa = text.match(/Finanzamt\s+([A-ZÄÖÜ][\wäöüß\-]+(?:[ -][A-ZÄÖÜ][\wäöüß]+)?)/);
-  if (fa) out.sender = 'Finanzamt ' + fa[1];
-  else {
-    const cands = [];
-    for (const g of groups()) for (const a of g.areas) for (const s of a.senders || []) cands.push(s);
-    for (const s of Object.keys(S.sugg.sender || {})) cands.push(s);
-    cands.sort((x, y) => y.length - x.length);
-    for (const s of cands) { if (norm(s).length >= 5 && hasKw(t, s)) { out.sender = s; break; } }
-    const head = lines.map((l) => l.trim()).filter(Boolean).slice(0, 8);
-    const orgLine = head.find((l) => l.length >= 4 && l.length <= 50 && /[A-Za-zÄÖÜäöü]{3}/.test(l) && !/^\d/.test(l) && !/datum|seite|telefon|e-mail|www\.|straße|str\.|postfach|\d{5}\s/i.test(l) && ORG.test(l));
-    if (orgLine && (!out.sender || norm(orgLine).includes(norm(out.sender)))) out.sender = orgLine.replace(/[,;:·|]+$/, '').trim();
+/* Vorlagen: gleiche Dokumente (z. B. jährlicher Beitragsbescheid der AOK) werden wiedererkannt */
+const PERIOD_RE = /\b(?:\d{1,2}\/)?(?:19|20)\d\d(?:\s?[–-]\s?(?:\d{1,2}\/)?(?:19|20)\d\d)?\b|\b\d{1,2}\.\d{1,2}\.(?:\d{2,4})?/g;
+function titlePattern(title, sender) {
+  let p = String(title || '');
+  const ss = sender ? shortSender(sender) : '';
+  if (ss && p.includes(ss)) p = p.replace(ss, '{s}'); else if (sender && p.includes(sender)) p = p.replace(sender, '{s}');
+  p = p.replace(PERIOD_RE, '{p}').replace(/(\{p\}\s*)+/g, '{p} ').trim();
+  return p.includes('{p}') || p.includes('{s}') || p ? p : '';
+}
+function fillPattern(p, sender, period) {
+  let t = p.replace('{s}', sender ? shortSender(sender) : '').replace('{p}', period || '');
+  return t.replace(/\s*[–-]\s*(?=[–-]|$)/g, '').replace(/^\s*[–-]\s*/, '').replace(/\s{2,}/g, ' ').trim();
+}
+function learnTemplate(d) {
+  if (!d.areaId || !d.ocr) return;
+  const toks = tokens(d.ocr); if (toks.length < 8) return;
+  const L = S.learn; const list = (L.t ||= []); const sn = d.sender ? norm(d.sender) : '';
+  let best = null, bs = 0;
+  for (const tp of list) { if (tp.a !== d.areaId || tp.b !== (d.subId || '') || tp.ty !== docType(d)) continue; const v = jaccard(coreTokens(tp), toks); if (v > bs) { bs = v; best = tp; } }
+  if (!best || bs < 0.45) { best = { id: sid(), s: sn, a: d.areaId, b: d.subId || '', ty: docType(d), m: d.mode, k: {}, n: 0 }; list.push(best); }
+  best.n++; best.last = today(); best.m = d.mode; best.s = sn || best.s; best.tp = titlePattern(d.title, d.sender) || best.tp; best.tag = (d.tags || []).slice(0, 3);
+  for (const w of toks) best.k[w] = (best.k[w] || 0) + 1;
+  const ent = Object.entries(best.k); if (ent.length > 220) best.k = Object.fromEntries(ent.sort((a, b) => b[1] - a[1]).slice(0, 180));
+  if (list.length > 200) { list.sort((a, b) => (b.last || '').localeCompare(a.last || '')); L.t = list.slice(0, 160); }
+  saveLearn();
+}
+const coreTokens = (tp) => Object.entries(tp.k).filter(([, c]) => c >= Math.max(1, tp.n / 2)).map(([w]) => w);
+function jaccard(a, b) { const A = new Set(a), B = new Set(b); let i = 0; for (const x of A) if (B.has(x)) i++; const u = A.size + B.size - i; return u ? i / u : 0; }
+function templateMatch(text, sender) {
+  const toks = tokens(text); if (toks.length < 8) return null; const sn = sender ? norm(sender) : '';
+  let best = null, bs = 0;
+  for (const tp of S.learn.t || []) {
+    if (!areaById(tp.a)) continue;
+    const v = jaccard(coreTokens(tp), toks) + (sn && tp.s && (sn === tp.s || sn.includes(tp.s) || tp.s.includes(sn)) ? 0.15 : 0);
+    if (v > bs) { bs = v; best = tp; }
   }
-
-  // ---------- Ablageort (Stichwörter + Gelerntes) ----------
-  const areaSc = {}, subSc = {}, reasons = {};
-  for (const g of groups()) for (const a of g.areas) {
+  return best && bs >= 0.4 ? { tp: best, sim: Math.min(1, bs) } : null;
+}
+/* Lernen aus Korrekturen: Absender → Dokumenttyp */
+function learnType(d, detected) {
+  if (!d.sender) return; const sn = norm(d.sender); const ty = docType(d);
+  const m = ((S.learn.ty ||= {})[sn] ||= {}); m[ty] = (m[ty] || 0) + (detected && detected !== ty ? 2 : 1);
+  saveLearn();
+}
+/* Regelwerk-Bereich → Bereich der App (vorhanden oder neu anzulegen) */
+function areaForRule(rid, dtype, P) {
+  const by = (fn) => { const x = allAreas().find((y) => !y.area.archived && fn(y.area)); return x ? x.area.id : null; };
+  const t = P ? P.nt : '';
+  switch (rid) {
+    case 'lohn': {
+      const inc = allAreas().filter((x) => x.area.key && x.area.key.startsWith('income-') && x.area.key !== 'income-rente' && !x.area.archived).map((x) => x.area);
+      const want = /entgeltabrechnung|gehaltsabrechnung|lohnabrechnung|verdienstabrechnung|bruttolohn|tarifgruppe/.test(t) ? 'income-angestellt' : /versorgungsbezuege|ruhegehalt/.test(t) ? 'income-pension' : 'income-beamter';
+      const a = inc.find((x) => x.key === want) || inc[0] || allAreas().map((x) => x.area).find((x) => x.rk === 'lohn');
+      return a ? a.id : null;
+    }
+    case 'rente': {
+      const ri = by((a) => a.key === 'income-rente');
+      if (ri && /rentenbescheid|rentenanpassung|rentenbezug|rente wegen alters|altersrente/.test(t)) return ri;
+      return by((a) => a.rk === 'rente' || a.key === 'altersvorsorge');
+    }
+    case 'arzt': return dtype === 'termin' || /termin/.test(t) && !/rechnung|liquidation/.test(t) ? by((a) => a.appt) || by((a) => a.rk === 'arzt') : by((a) => a.rk === 'kv' || a.key === 'health');
+    case 'behoerde': if (['bussgeld', 'anhoerung'].includes(dtype) && /kennzeichen|fahrzeug|kfz|geschwindigkeit|parken|parkverstoss|halteverbot/.test(t)) { const au = by((a) => a.rk === 'auto'); if (au) return au; } break;
+    case 'avfoerd': return by((a) => a.rk === 'rente' || a.key === 'altersvorsorge');
+    case 'dienst': { const b = by((a) => a.key === 'income-beamter'); if (b) return b; break; }
+    case 'kv': return by((a) => a.rk === 'kv' || a.key === 'health');
+    case 'steuern': return by((a) => a.rk === 'steuern' || a.key === 'finanzamt');
+  }
+  const ex = by((a) => a.rk === rid); if (ex) return ex;
+  return VAREAS[rid] ? 'v:' + rid : null;
+}
+const AUTO_K = 0.75;
+function analyzeText(text, opts = {}) {
+  const out = { subByArea: {}, candidates: [], hits: [], marks: [], warnings: [], ids: {} };
+  if (!text || text.replace(/\s/g, '').length < 15) return out;
+  const P = rxPrep(text); const t = P.nt;
+  const senders = []; for (const g of groups()) for (const a of g.areas) for (const s of a.senders || []) senders.push(s);
+  for (const s of Object.keys(S.sugg.sender || {})) senders.push(s);
+  const X = rxExtract(P, { senders });
+  Object.assign(out, { sender: X.sender, subject: X.subject, ids: X.ids, date: X.date, year: X.year, period: X.period, amount: X.amount, mode: X.mode, paid: X.paid,
+    due: X.due, dueNote: X.dueNote, installments: X.installments, apptDate: X.apptDate, apptTime: X.apptTime, fuel: X.fuel, contract: X.contract, effective: X.effective,
+    validUntil: X.validUntil, issued: X.issued, delivery: X.delivery, appealDue: X.appealDue, prevBescheid: X.prevBescheid, lastschrift: X.lastschrift, debitDate: X.debitDate,
+    verrechnung: X.verrechnung, cash: X.cash, hasRbb: X.hasRbb });
+  // ---------- Dokumenttyp ----------
+  const sn = X.sender ? norm(X.sender) : '';
+  const T = rxTypes(P, X, { senderType: sn && S.learn.ty ? S.learn.ty[sn] : null });
+  out.dtype = T.dtype; out.typeConf = T.conf; out.typeHits = T.hits; out.flags = T.flags; out.typeRules = T.rules;
+  if (X.fuel) { out.dtype = 'kassenbon'; out.typeConf = Math.max(out.typeConf, 0.9); out.typeHits = ['Tankbeleg', ...T.hits]; }
+  // ---------- Themenbereich: Regelwerk + eigene Stichwörter + Gelerntes + Vorlagen ----------
+  const RA = rxAreas(P, X);
+  const areaSc = {}, rule = {}, reasons = {}, subSc = {};
+  const ruleAreas = {};
+  for (const r of RA) {
+    const aid = areaForRule(r.id, out.dtype, P); if (!aid) continue;
+    if (!rule[aid] || r.S > rule[aid].S) { rule[aid] = r; ruleAreas[aid] = r.id; }
+  }
+  const allA = [...allAreas()]; for (const aid of Object.keys(rule)) if (aid.startsWith('v:')) allA.push(areaById(aid));
+  for (const { area: a } of allA) {
     let sc = 0; const hit = [];
-    for (const k of a.keywords || []) if (hasKw(t, k)) { sc += kwW(k); hit.push(k); }
-    for (const s of a.senders || []) if (norm(s).length >= 5 && hasKw(t, s)) { sc += 3; hit.push(s); }
+    for (const k of a.keywords || []) if (hasKw(t, k)) { sc += 2; hit.push(k); }
+    for (const s of a.senders || []) if (norm(s).length >= 5 && hasKw(P.H.ntk, s)) { sc += 5; hit.push(s); }
     let bs = 0;
-    for (const s of a.subs) { let ss = 0; for (const k of s.keywords || []) if (hasKw(t, k)) { ss += kwW(k); hit.push(k); } subSc[a.id + '|' + s.id] = ss; if (ss > bs) bs = ss; }
-    areaSc[a.id] = sc + bs * 0.8;
-    if (hit.length) reasons[a.id] = ['Stichwörter: ' + [...new Set(hit)].slice(0, 3).join(', ')];
+    for (const s of a.subs) { let ss = 0; for (const k of s.keywords || []) if (hasKw(t, k)) { ss += norm(k).length >= 15 ? 4 : norm(k).length > 8 ? 3 : 2; hit.push(k); } subSc[a.id + '|' + s.id] = ss; if (ss > bs) bs = ss; }
+    sc += bs * 0.6;
+    const r = rule[a.id];
+    areaSc[a.id] = Math.max(sc, r ? r.S : 0);
+    reasons[a.id] = r && r.S >= sc ? r.hits.slice(0, 3) : hit.length ? ['Stichwörter: ' + [...new Set(hit)].slice(0, 3).join(', ')] : [];
   }
   const Ls = learnedScores(text, t);
   for (const [k, v] of Object.entries(Ls.res)) {
-    const [aid, sId] = k.split('|');
+    const [aid, sId] = k.split('|'); if (!areaById(aid)) continue;
     areaSc[aid] = (areaSc[aid] || 0) + v; if (sId) subSc[k] = (subSc[k] || 0) + v;
     reasons[aid] = [...(Ls.why[k] || []), ...(reasons[aid] || [])];
   }
-
-  // ---------- Art ----------
-  if (/bescheid|festsetzung/.test(t)) out.kind = 'bescheid';
-  else if (/\brechnung\b|rechnungsnummer|rechnungsbetrag|liquidation|rechnungsdatum/.test(t)) out.kind = 'rechnung';
-  else if (/\bvertrag\b|versicherungsschein|vertragsnummer|auftragsbestaetigung|vertragsbestaetigung/.test(t)) out.kind = 'vertrag';
-
-  // ---------- Briefdatum ----------
-  const now = new Date(); const maxIso = addDays(today(), 7); const dates = [];
-  const reD = /(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4}|\d{2})(?!\d)/g; let m;
-  while ((m = reD.exec(text))) {
-    let [, d, mo, y] = m; y = +y; if (y < 100) y += 2000; d = +d; mo = +mo;
-    if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1950 || y > now.getFullYear() + 3) continue;
-    const s = `${y}-${pad(mo)}-${pad(d)}`;
-    const ctx = norm(text.slice(Math.max(0, m.index - 28), m.index));
-    dates.push({ s, labeled: /datum|vom\b|den\b/.test(ctx), future: s > maxIso });
-  }
-  const pick = dates.find((x) => x.labeled && !x.future) || dates.find((x) => !x.future);
-  if (pick) out.date = pick.s;
-
-  // ---------- Bezugsjahr ----------
-  const my = t.match(/fuer (?:das |den )?(?:kalenderjahr |steuerjahr |jahr |veranlagungszeitraum |abrechnungsjahr )?(20\d\d)\b/) || t.match(/veranlagungszeitraum:? (20\d\d)/) || t.match(/einkommensteuer (20\d\d)\b/) || t.match(/(?:kosten|neben|heiz|jahres|verbrauchs)abrechnung(?: fuer)?(?: das jahr)? (20\d\d)\b/) || t.match(/abrechnungsjahr:? (20\d\d)\b/);
-  if (my) out.year = +my[1]; else if (out.date) out.year = +out.date.slice(0, 4);
-
-  // ---------- Betrag & Richtung ----------
-  const AMT = /(-?\d{1,3}(?:\.\d{3})*,\d{2}|-?\d+,\d{2})\s*(?:€|eur)?/gi;
-  const keys = [
-    ['verbleibende erstattung', 'credit'], ['erstattungsbetrag', 'credit'], ['wird erstattet', 'credit'], ['zu erstatten', 'credit'], ['erstatten wir', 'credit'], ['ihr guthaben', 'credit'],
-    ['zu ihren gunsten', 'credit'], ['ueberweisen wir', 'credit'], ['rueckzahlung', 'credit'], ['gutschrift', 'credit'], ['auszahlungsbetrag', 'credit'], ['erstattung', 'credit'], ['guthaben', 'credit'],
-    ['nachzahlung', 'pay'], ['zu zahlen', 'pay'], ['zahlbetrag', 'pay'], ['rechnungsbetrag', 'pay'], ['gesamtbetrag', 'pay'], ['endbetrag', 'pay'], ['bitte ueberweisen', 'pay'], ['zahlbar', 'pay'], ['summe', 'pay'], ['gesamt', 'pay'], ['betrag', null],
-  ];
-  outer: for (const [k, mode] of keys) {
-    for (let i = 0; i < lines.length; i++) {
-      const nl = norm(lines[i]); if (!nl.includes(k)) continue;
-      const cand = (lines[i] + ' ' + (lines[i + 1] || '')).match(AMT);
-      if (cand && cand.length) {
-        const a = parseAmount(cand[0]); if (a == null || Math.abs(a) === 0) continue;
-        out.amount = Math.abs(a);
-        if (nl.includes('nachzahlung') && nl.includes('guthaben')) { if (a < 0 || /-\s*$/.test(cand[0])) out.mode = 'credit'; } // „Nachzahlung/Guthaben“: Vorzeichen entscheidet
-        else if (mode) out.mode = mode;
-        break outer;
-      }
-    }
-  }
-  if (out.amount != null && !out.mode && out.kind === 'rechnung') out.mode = 'pay';
-
-  // ---------- Frist: festes Datum ----------
-  const md = t.match(/(?:faellig|zahlbar|zu zahlen|ueberweisen sie|spaetestens|bis zum|bis spaetestens|einzureichen bis|vorzulegen bis)\s*(?:am|bis|bis zum|zum)?\s*:?\s*(\d{1,2})\.(\d{1,2})\.(\d{4})/);
-  if (md) { const s = `${md[3]}-${pad(md[2])}-${pad(md[1])}`; if (s >= (out.date || '0')) out.due = s; }
-  // ---------- Frist: „innerhalb von 14 Tagen“ ----------
-  if (!out.due) {
-    const mr = t.match(/(?:innerhalb|binnen|zahlbar in|zahlungsziel:?|spaetestens in|in den naechsten|netto)\s+(?:von\s+)?(?:den\s+)?(\d{1,3}|[a-z]+)\s+(tag|tage|tagen|woche|wochen|monat|monate|monaten)\b/);
-    if (mr) {
-      const n = /^\d+$/.test(mr[1]) ? +mr[1] : NUMW[mr[1]];
-      if (n && n <= 365) {
-        const base = out.date || today(); const u = mr[2];
-        out.due = u.startsWith('tag') ? addDays(base, n) : u.startsWith('woche') ? addDays(base, 7 * n) : addMonths(base, n);
-        out.dueNote = `${n} ${u.startsWith('tag') ? (n === 1 ? 'Tag' : 'Tage') : u.startsWith('woche') ? (n === 1 ? 'Woche' : 'Wochen') : (n === 1 ? 'Monat' : 'Monate')} ab ${out.date ? 'Briefdatum ' + fmtDate(out.date) : 'heute'}`;
-      }
-    }
-  }
-
-  // ---------- Mehrere Zahltermine ----------
-  if (/vorauszahlung|\braten?\b|abschlag|abschlaege|zahlungstermin|faelligkeit|teilbetrag|zahlungsplan|faellig am|ratenzahlung/.test(t)) {
-    const inst = []; const seen = new Set();
-    for (const line of lines) {
-      const dm = line.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/); if (!dm) continue;
-      const after = line.slice(dm.index + dm[0].length);
-      const am = after.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/) || line.slice(0, dm.index).match(/(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:€|eur)?\s*$/i);
-      if (!am) continue;
-      const ds = `${dm[3]}-${pad(dm[2])}-${pad(dm[1])}`;
-      if ((out.date && ds <= out.date) || seen.has(ds)) continue;
-      const a = parseAmount(am[1]); if (!a) continue;
-      seen.add(ds); inst.push({ date: ds, amount: a });
-    }
-    inst.sort((a, b) => a.date.localeCompare(b.date));
-    if (inst.length >= 2 && inst.every((i) => i.amount === inst[0].amount)) {
-      // regelmäßige Raten: Zeilen mit gleichem Betrag, aber unlesbarem Datum (z. B. „101212027“) ergänzen
-      const m1 = +inst[0].date.slice(5, 7), m2 = +inst[1].date.slice(5, 7); const step = ((m2 - m1) + 12) % 12 || 12;
-      for (const line of lines) {
-        if (/\d{1,2}\.\d{1,2}\.\d{4}/.test(line)) continue;
-        const am = line.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/); if (!am || parseAmount(am[1]) !== inst[0].amount) continue;
-        const tok = (line.slice(0, am.index).match(/[\d.,]{7,}/) || [])[0]; if (!tok) continue;
-        const next = addMonths(inst[inst.length - 1].date, step); const digits = tok.replace(/\D/g, '');
-        if (digits.startsWith(next.slice(8, 10)) && digits.endsWith(next.slice(0, 4))) inst.push({ date: next, amount: inst[0].amount });
-      }
-    }
-    if (inst.length >= 2) out.installments = inst.slice(0, 24);
-  }
-
-  // ---------- Termin (Datum + Uhrzeit) ----------
-  const T = text.replace(/\s+/g, ' ');
-  const GOOD = /termin|vorsprache|untersuchung|sprechstunde|besichtigung|ablesung|einladung|vorstellung|gespraech|anhoerung|beratung|erscheinen|laden wir|bitten wir sie|treffen|abholung|montage|wartung|ortstermin|sitzung|verhandlung|behandlung|impfung|pruefung|kontrolle|vorsorge/;
-  const BAD = /stand|erstellt|gedruckt|druckdatum|gesendet|versand|eingegangen|eingang|zeitstempel|uhrzeit:/;
-  const fixYear = (d, mo, y) => {
-    let yy = y ? +y : null; if (yy && yy < 100) yy += 2000;
-    if (!yy) { yy = out.date ? +out.date.slice(0, 4) : now.getFullYear(); const s0 = `${yy}-${pad(mo)}-${pad(d)}`; if (s0 < (out.date || today())) yy++; }
-    return `${yy}-${pad(mo)}-${pad(d)}`;
-  };
-  const tryAppt = (idx, d, mo, y, hh, mi, hasUm) => {
-    d = +d; mo = +mo; hh = +hh; mi = +mi;
-    if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mi > 59) return false;
-    const pre = norm(T.slice(Math.max(0, idx - 100), idx)), post = norm(T.slice(idx, idx + 70));
-    if (BAD.test(pre.slice(-35))) return false;
-    if (!GOOD.test(pre + ' ' + post) && !hasUm) return false;
-    const ds = fixYear(d, mo, y); if (out.date && ds < out.date) return false;
-    out.apptDate = ds; out.apptTime = `${pad(hh)}:${pad(mi)}`; return true;
-  };
-  const reA = /(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4}|\d{2})?\s*,?\s*(um|ab|von)?\s*(\d{1,2})[:.](\d{2})\s*(?:uhr|h\b)/gi;
-  while ((m = reA.exec(T))) if (tryAppt(m.index, m[1], m[2], m[3], m[5], m[6], !!m[4])) break;
-  if (!out.apptDate) {
-    const reB = /(?:um\s+)?(\d{1,2})[:.](\d{2})\s*uhr\s*,?\s*(?:am\s+)?(?:[A-Za-zäöü]+,?\s+)?(?:den\s+)?(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4}|\d{2})?/gi;
-    while ((m = reB.exec(T))) if (tryAppt(m.index, m[3], m[4], m[5], m[1], m[2], /^um/i.test(m[0]))) break;
-  }
-  if (!out.apptDate) {
-    const mt = t.match(/termin(?:\s+am|\s*:)\s*(?:[a-z]+,?\s+)?(?:den\s+)?(\d{1,2})\.(\d{1,2})\.(\d{4})?/);
-    if (mt) { const ds = fixYear(+mt[1], +mt[2], mt[3]); if (!out.date || ds >= out.date) out.apptDate = ds; }
-  }
-
-  // ---------- Tankbeleg ----------
-  const isFuel = /tankstelle|kraftstoff|zapfs|super e ?10|super e ?5|super plus|superplus|\bdiesel\b|\bbenzin\b|adblue|ladesaeule|ladevorgang/.test(t) && /(\d[.,]\d{2,3})\s*(?:l|ltr|liter)\b|eur ?\/ ?l|€ ?\/ ?l|liter|\bltr\b/.test(t);
-  if (isFuel) {
-    const fuel = {};
-    const ml = text.match(/(\d{1,3}[.,]\d{2,3})\s*(?:[IlL|1]{1,2}|ltr\.?|liter)\s*[x×*]/i) || text.match(/(\d{1,3}[.,]\d{2,3})\s*(?:l|ltr\.?|liter)\b/i); if (ml) fuel.liters = parseAmount(ml[1].replace(/(\d)[.,](\d{2,3})$/, '$1,$2'));
-    const mp = text.match(/(\d[.,]\d{3})\s*(?:€|eur)?\s*\/\s*l\b/i) || text.match(/(?:eur|€)\s*\/\s*l(?:iter)?\s*:?\s*(\d[.,]\d{3})/i); if (mp) fuel.ppl = parseFloat(mp[1].replace(',', '.'));
-    const mk = t.match(/super ?e ?10|super ?e ?5|super ?plus|superplus|diesel|adblue|ultimate \w+|v-power \w+|strom/); if (mk) fuel.type = mk[0].replace(/\b\w/g, (c) => c.toUpperCase());
-    // Gesamtbetrag des Belegs
-    let total = null;
-    for (const k of ['zu zahlen', 'summe', 'gesamt', 'total', 'betrag', 'girocard', 'ec-karte', 'kartenzahlung', 'bar']) {
-      for (let i = 0; i < lines.length && total == null; i++) { if (!norm(lines[i]).includes(k)) continue; const am = lines[i].match(/(\d{1,4}[.,]\d{2})(?!\d)/g); if (am) { const v = parseAmount(am[am.length - 1]); if (v && v > 1) total = v; } }
-      if (total != null) break;
-    }
-    if (total == null && fuel.liters && fuel.ppl) total = Math.round(fuel.liters * fuel.ppl * 100) / 100;
-    if (fuel.liters == null && total && fuel.ppl) fuel.liters = Math.round(total / fuel.ppl * 100) / 100;
-    if (total != null) { out.amount = total; out.mode = 'pay'; }
-    out.kind = 'rechnung'; out.paid = true; out.fuel = fuel;
-    for (const [k, name] of FUEL_BRANDS) if (new RegExp('(^|[^a-z0-9])' + reEsc(k) + '($|[^a-z0-9])').test(t)) { out.sender = name; break; }
-    for (const g of groups()) for (const a of g.areas) for (const s2 of a.subs) if (s2.name === 'Tankbelege') { areaSc[a.id] = (areaSc[a.id] || 0) + 8; subSc[a.id + '|' + s2.id] = (subSc[a.id + '|' + s2.id] || 0) + 8; reasons[a.id] = ['Tankbeleg erkannt', ...(reasons[a.id] || [])]; }
-    delete out.installments; delete out.due; delete out.apptDate; delete out.apptTime;
-  }
-  // ---------- Ablageort festlegen (nach Termin-Erkennung) ----------
-  if (out.apptDate) for (const g of groups()) for (const a of g.areas) if (a.appt && (areaSc[a.id] || 0) > 0) { areaSc[a.id] += 6; reasons[a.id] = ['Termin erkannt', ...(reasons[a.id] || [])]; }
-  const bestSub = (aid) => { const a = areaById(aid).area; let b = null, bv = 0; for (const s of a.subs) { const v = subSc[aid + '|' + s.id] || 0; if (v > bv) { bv = v; b = s.id; } } return b; };
-  for (const g of groups()) for (const a of g.areas) { const b = bestSub(a.id); if (b) out.subByArea[a.id] = b; }
+  if (X.fuel) for (const { area: a } of allAreas()) for (const s2 of a.subs) if (s2.name === 'Tankbelege') { areaSc[a.id] = (areaSc[a.id] || 0) + 8; subSc[a.id + '|' + s2.id] = (subSc[a.id + '|' + s2.id] || 0) + 8; reasons[a.id] = ['Tankbeleg erkannt', ...(reasons[a.id] || [])]; }
+  if (X.apptDate && out.dtype === 'termin') for (const { area: a } of allAreas()) if (a.appt && (areaSc[a.id] || 0) > 0) { areaSc[a.id] += 6; reasons[a.id] = ['Termin erkannt', ...(reasons[a.id] || [])]; }
+  // Vorlage (gleiches Dokument schon einmal abgelegt) – gelernte Zuordnung hat Vorrang (Regel 7)
+  const tm = opts.noTemplate ? null : templateMatch(text, X.sender);
+  let forced = null;
+  if (tm && tm.sim >= 0.5) {
+    const k = tm.tp.a + '|' + tm.tp.b; out.template = { title: tm.tp.tp, n: tm.tp.n, sim: tm.sim, ty: tm.tp.ty, mode: tm.tp.m, tags: tm.tp.tag || [] };
+    forced = tm.tp.a; subSc[k] = (subSc[k] || 0) + 20; reasons[tm.tp.a] = [`wie ${tm.tp.n} frühere${tm.tp.n === 1 ? 's' : ''} Dokument${tm.tp.n === 1 ? '' : 'e'}`, ...(reasons[tm.tp.a] || [])];
+    const strongType = ['mahnung', 'inkasso', 'mahnbescheid', 'vollstreckung', 'aenderung', 'kuendigung', 'preisaenderung', 'mieterhoehung'].includes(out.dtype);
+    if (tm.tp.ty && tm.tp.ty !== out.dtype && !strongType && (out.typeConf < AUTO_K || tm.sim >= 0.65)) { out.dtype = tm.tp.ty; out.typeConf = Math.max(0.8, tm.sim); out.typeHits = ['Gelernt: wie frühere Dokumente', ...out.typeHits]; }
+  } else if (Ls.top && areaById(Ls.top.k.split('|')[0])) forced = Ls.top.k.split('|')[0];
   for (const aid of Object.keys(areaSc)) { const x = areaById(aid); if (x && x.area.archived) areaSc[aid] *= 0.6; }
-  const ranked = Object.entries(areaSc).filter(([aid, v]) => v >= 2 && areaById(aid)).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const total = ranked.reduce((s, x) => s + x[1], 0);
-  for (const [aid, v] of ranked) out.candidates.push({ areaId: aid, subId: out.subByArea[aid] || null, conf: v / total, reasons: [...new Set(reasons[aid] || [])].slice(0, 2) });
-  if (out.candidates.length) { out.areaId = out.candidates[0].areaId; if (out.candidates[0].subId) out.subId = out.candidates[0].subId; }
-  // ---------- Aktenzeichen / Nummer ----------
-  const mr = text.match(/(Steuernummer|St\.?-?Nr\.?|Aktenzeichen|Az\.|Gesch(?:ä|ae)ftszeichen|Versicherungsnummer|Versichertennummer|Kundennummer|Kunden-Nr\.?|Vertragsnummer|Vertrags-Nr\.?|Rechnungsnummer|Rechnungs-Nr\.?|Mitgliedsnummer|Beitragsnummer|Personalnummer|Rentenversicherungsnummer)\s*[:.]?\s*([A-Za-z0-9][A-Za-z0-9\/\-\. ]{3,30})/i);
-  if (mr) {
-    const toks = mr[2].trim().split(/\s+/); const keep = [];
-    for (const tk of toks) { if (/[a-zäöü]{2,}/.test(tk) || keep.length >= 4) break; keep.push(tk); }
-    const v = keep.join(' ').replace(/[.\-\/]+$/, ''); if (v.length >= 4 && /\d/.test(v)) out.ref = v;
-  }
+  if (forced) { const others = Object.entries(areaSc).filter(([a]) => a !== forced).map(([, v]) => v); areaSc[forced] = Math.max(areaSc[forced] || 0, Math.max(0, ...others) + 6); }
+  const subFit = (s) => (/kündigung/i.test(s.name) ? (out.dtype === 'kuendigung' ? 8 : -100) : /bußgeld/i.test(s.name) && ['bussgeld', 'anhoerung'].includes(out.dtype) ? 8 : /mahn|inkasso|vollstreck/i.test(s.name) && ['mahnbescheid', 'vollstreckung', 'inkasso'].includes(out.dtype) ? 6 : 0);
+  const bestSub = (aid) => { const ar = areaById(aid); if (!ar) return null; let b = null, bv = 0; for (const s of ar.area.subs) { const v = (subSc[aid + '|' + s.id] || 0) + subFit(s); if (v > bv) { bv = v; b = s.id; } } return b; };
+  for (const aid of Object.keys(areaSc)) { const b = bestSub(aid); if (b) out.subByArea[aid] = b; }
+  const ranked = Object.entries(areaSc).filter(([aid, v]) => v >= 2 && areaById(aid)).sort((a, b) => b[1] - a[1]);
+  const S1 = ranked[0] ? ranked[0][1] : 0, S2 = ranked[1] ? ranked[1][1] : 0;
+  let K = S1 > 0 ? S1 / (S1 + S2) : 0; if (forced && ranked[0] && ranked[0][0] === forced) K = Math.max(K, 0.8);
+  out.areaConf = K; out.areaScore = S1;
+  out.areaMode = !ranked.length ? 'none' : K >= AUTO_K && S1 >= 5 ? 'auto' : K >= 0.5 && S1 >= 5 ? 'suggest' : 'unsure';
+  const top3 = ranked.slice(0, 3); const tot3 = top3.reduce((s, x) => s + x[1], 0);
+  for (const [aid, v] of top3) out.candidates.push({ areaId: aid, subId: out.subByArea[aid] || null, conf: aid === ranked[0][0] ? K : v / (S1 + v), score: v, reasons: [...new Set(reasons[aid] || [])].slice(0, 3), rid: ruleAreas[aid] || null, virtual: aid.startsWith('v:') });
+  void tot3;
+  if (out.candidates.length) { out.areaId = out.candidates[0].areaId; out.subId = out.candidates[0].subId; out.rid = out.candidates[0].rid || (areaById(out.areaId) || { area: {} }).area.rk || null; }
+  // ---------- Recht, Branche, Markierungen ----------
+  out.law = rxLaw(out.rid, P, out.dtype);
+  out.sector = rxSector(out.rid, P);
+  out.nk = out.dtype === 'abrechnung' && /nebenkosten|betriebskosten|heizkosten/.test(t);
+  out.widerruf = !!T.flags.widerruf;
+  out.fs = /fuehrerschein|fahrerlaubnis/.test(t);
+  if (out.flags.copy || out.flags.draft) { out.warnings.push(out.flags.copy ? 'Kopie/Duplikat erkannt – es wird keine Zahlungsaufgabe angelegt.' : 'Entwurf/Muster erkannt – es wird keine Zahlungsaufgabe angelegt.'); }
+  // Zahlungsrichtung je Dokumenttyp
+  let mode = out.mode;
+  if (out.amount != null && !mode) mode = ['rechnung', 'mahnung', 'inkasso', 'kassenbon', 'abrechnung', 'bussgeld', 'mahnbescheid', 'vollstreckung'].includes(out.dtype) ? 'pay' : out.dtype === 'gutschrift' ? 'credit' : null;
+  if (out.dtype === 'gutschrift' && out.amount != null) mode = 'credit';
+  out.mode = mode;
+  out.marks = rxMarks(P, out.dtype, out.rid, X, mode);
+  if (out.marks.includes('handwerker')) for (const c of out.candidates) { const ar = areaById(c.areaId); const hs = ar && ar.area.subs.find((x) => /handwerk/i.test(x.name)); if (hs) { c.subId = hs.id; out.subByArea[c.areaId] = hs.id; if (c.areaId === out.areaId) out.subId = hs.id; } }
+  if (out.marks.includes('handwerker') && X.cash) out.warnings.push('Barzahlung erkannt: Für die Steuerermäßigung (Handwerker/haushaltsnah) sind Rechnung und Überweisung nötig (§ 35a Abs. 5 EStG).');
+  if (X.verrechnung) out.warnings.push('Betrag wird verrechnet – keine Zahlungsaufgabe nötig.');
+  if (out.dtype === 'inkasso') out.warnings.push('Inkasso: Forderung genau prüfen und mit der ursprünglichen Rechnung verknüpfen. Wird nie automatisch als erledigt markiert.');
+  if (out.flags.provisional) out.warnings.push('Vorläufig bzw. unter Vorbehalt der Nachprüfung – der Bescheid kann noch geändert werden.');
+  out.ref = rxRef(X.ids, out.dtype);
+  out.hits = [...new Set([...(out.typeHits || []), ...(out.candidates[0] ? out.candidates[0].reasons : [])])].slice(0, 14);
   return out;
 }
-
+const shortSender = (s) => String(s || '').replace(/\s+(gmbh\s*&\s*co\.?\s*kg|gmbh|mbh|ag|se|kg|e\.\s?v\.|kgaa|ohg|ug \(haftungsbeschränkt\))(?=$|[\s,.])\.?/gi, '').replace(/\s*,.*$/, '').replace(/\s+[–—-]\s+.*$/, '').replace(/\s{2,}/g, ' ').trim().slice(0, 32).trim();
+function periodLabel(f) {
+  const a = f.periodFrom, b = f.periodTo;
+  if (a && b) {
+    if (a.slice(5) === '01-01' && b.slice(5) === '12-31' && a.slice(0, 4) === b.slice(0, 4)) return a.slice(0, 4);
+    if (a.slice(0, 7) === b.slice(0, 7)) return `${a.slice(5, 7)}/${a.slice(0, 4)}`;
+    return `${a.slice(5, 7)}/${a.slice(0, 4)}–${b.slice(5, 7)}/${b.slice(0, 4)}`;
+  }
+  return '';
+}
+/* Titel nach Schema „Typ – Absender – Bezugszeitraum“ (Abschnitt 5) */
 function suggestTitle(f) {
-  const ar = areaById(f.areaId); if (!ar) return '';
-  const s = subOf(ar.area, f.subId); if (!s) return '';
-  let t = s.t || s.name;
-  if (s.monthly && f.date) t += ' ' + f.date.slice(5, 7) + '/' + f.date.slice(0, 4);
-  else if (ar.area.useYears && f.year) t += ' ' + f.year;
-  return t;
+  const ar = areaById(f.areaId); const s = ar ? subOf(ar.area, f.subId) : null;
+  let base = s ? s.t || s.name : '';
+  const dt = f.dtype || 'dok';
+  if (!base || ['mahnung', 'aenderung', 'kuendigung', 'preisaenderung', 'mieterhoehung', 'inkasso', 'mahnbescheid', 'vollstreckung', 'bestellung', 'antrag'].includes(dt)) base = dt === 'dok' || dt === 'schreiben' ? base || 'Schreiben' : dtLabel(dt).split(' / ')[0];
+  if (!base) return '';
+  let per = periodLabel(f);
+  if (!per) { if (s && s.monthly && f.date) per = f.date.slice(5, 7) + '/' + f.date.slice(0, 4); else if (ar && ar.area.useYears && f.year && ['bescheid', 'aenderung', 'vorlaeufig', 'bescheinigung', 'abrechnung'].includes(dt)) per = String(f.year); }
+  const snd = f.sender ? shortSender(f.sender) : '';
+  return [base, snd && !norm(base).includes(norm(snd)) ? snd : '', per].filter(Boolean).join(' – ');
+}
+/* 6 Zugehörigkeit: Vorgang über gleiche Kennnummer, sonst gleicher Absender + Betrag innerhalb von 90 Tagen */
+const normId = (v) => String(v || '').replace(/[\s.\-\/]/g, '').toUpperCase();
+/* Vorgangsnummern: dauerhafte Nummern (Steuer-ID, Versicherten-, Kunden-, Personalnummer …) verbinden keinen einzelnen Vorgang */
+const TX_IDS = ['aktenzeichen', 'geschaeftszeichen', 'kassenzeichen', 'rechnungsnummer', 'vertragsnummer', 'versicherungsnummer', 'geschaeftsnummer', 'buchungsnummer', 'bestellnummer', 'vorgangsnummer', 'sendungsnummer', 'seriennummer', 'artikelnummer'];
+const ALL_IDS_X = ['iban', 'glaeubigerid', 'mandatsref'];
+function findLinks(f, ana, selfId) {
+  const src = (ana && ana.ids) || f.ids || {};
+  const idsAll = new Set(Object.entries(src).filter(([k]) => !ALL_IDS_X.includes(k)).map(([, v]) => normId(v)).filter((v) => v.length >= 5));
+  const ids = new Set(Object.entries(src).filter(([k]) => TX_IDS.includes(k)).map(([, v]) => normId(v)).filter((v) => v.length >= 5));
+  const fy = f.year ? +f.year : null;
+  const out = []; const dt = f.dtype || 'dok'; const sn = f.sender ? norm(f.sender) : ''; const amt = parseAmount(f.amount);
+  for (const d of S.docs) {
+    if (d.id === selfId) continue;
+    const dAll = new Set([...Object.entries(d.ids || {}).filter(([k]) => !ALL_IDS_X.includes(k)).map(([, v]) => normId(v)), normId(d.ref)].filter((v) => v.length >= 5));
+    const dTx = new Set(Object.entries(d.ids || {}).filter(([k]) => TX_IDS.includes(k)).map(([, v]) => normId(v)).filter((v) => v.length >= 5));
+    const common = [...ids].some((x) => dTx.has(x) || dAll.has(x) && !Object.values(d.ids || {}).length);
+    const commonAll = [...idsAll].some((x) => dAll.has(x));
+    const sameSender = sn && d.sender && (norm(d.sender) === sn || norm(d.sender).includes(sn) || sn.includes(norm(d.sender)));
+    const dd = docType(d); let rule = null, why = '';
+    if (dt === 'mahnung' && ['rechnung', 'abrechnung'].includes(dd) && (common || (sameSender && amt && d.amount && Math.abs(amt - d.amount) < amt * 0.2))) { rule = 'supersede'; why = 'Mahnung zu dieser Rechnung'; }
+    else if (dt === 'inkasso' && ['rechnung', 'mahnung', 'abrechnung'].includes(dd) && common) { rule = 'supersede'; why = 'Inkasso zu dieser Forderung'; }
+    else if (dt === 'aenderung' && dtFam(dd) === 'bescheid' && (commonAll || sameSender) && (f.prevBescheid ? d.date === f.prevBescheid : fy && docYear(d) === fy)) { rule = 'supersede'; why = 'ändert diesen Bescheid' + (f.prevBescheid ? ` vom ${fmtDate(f.prevBescheid)}` : ''); }
+    else if ((dt === 'gutschrift' || f.mode === 'credit') && d.mode === 'refund' && ['offen', 'eingereicht'].includes(d.status) && (common || (amt && d.amount && Math.abs(amt - d.amount) < 0.01))) { rule = 'refund'; why = 'Erstattung zu dieser Rechnung'; }
+    else if (dt === 'kuendigung' && d.kind === 'vertrag' && !d.cancelled && (commonAll || sameSender)) { rule = 'cancel'; why = 'Kündigung dieses Vertrags'; }
+    else if (dt === 'preisaenderung' && d.kind === 'vertrag' && d.cActive !== false && (commonAll || sameSender)) { rule = 'price'; why = 'Änderung zu diesem Vertrag'; }
+    else if (common) { rule = 'link'; why = 'gleiche Nummer'; }
+    else if (sameSender && amt && d.amount != null && Math.abs(amt - d.amount) < 0.01 && f.date && d.date && Math.abs(fromIso(f.date) - fromIso(d.date)) <= 90 * 86400000) { rule = 'link'; why = 'gleicher Absender und Betrag (≤ 90 Tage)'; }
+    if (rule) out.push({ id: d.id, rule, why, on: common || rule !== 'link' });
+  }
+  return out.slice(0, 5);
 }
 
 /* =========================================================================
@@ -1144,6 +1175,7 @@ async function render() {
     else if (p0 === 'structure') html = viewStructure();
     else if (p0 === 'sugg') html = viewSugg();
     else if (p0 === 'trash') html = viewTrash();
+    else if (p0 === 'aufraeumen') html = viewCleanup();
     else html = viewHome();
   } catch (e) {
     console.error(e);
@@ -1163,10 +1195,13 @@ window.addEventListener('scroll', () => { scrollMemory.set(location.hash, window
    Bausteine
    ========================================================================= */
 function statusPill(d) {
+  if (d.superseded) return `<span class="pill grey">${dtFam(docType(d)) === 'bescheid' ? 'geändert' : 'gemahnt'}</span>`;
   if (d.mode && d.mode !== 'none' && d.status) return `<span class="pill ${STATUS_CLS[d.status] || 'grey'}">${esc(statusLabel(d))}</span>`;
   const io = instOpen(d).length; if (io) return `<span class="pill warn">${io} Rate${io === 1 ? '' : 'n'} offen</span>`;
   if (d.apptDate && d.apptDate >= today()) return `<span class="pill info">Termin ${fmtDate(d.apptDate).slice(0, 6)}</span>`;
-  if (d.due && !d.dueDone && d.due >= addDays(today(), -30)) return `<span class="pill ${daysUntil(d.due) <= 7 ? 'warn' : 'grey'}">Frist ${fmtDate(d.due).slice(0, 6)}</span>`;
+  if (d.due && !d.dueDone && d.due >= addDays(today(), -30)) return `<span class="pill ${rxAmpel(daysUntil(d.due)).cls}">Frist ${fmtDate(d.due).slice(0, 6)}</span>`;
+  if (d.kind === 'bescheid' && !d.reviewed && !d.appealFiled) { const ap = appealOf(d); if (ap && ap >= today()) return `<span class="pill pur">Zu prüfen</span>`; }
+  if (d.appealFiled) return '<span class="pill rose">Einspruch eingelegt</span>';
   return '';
 }
 function docRow(d, o = {}) {
@@ -1174,12 +1209,13 @@ function docRow(d, o = {}) {
   const meta = [d.date ? fmtDate(d.date) : '', o.showArea && ar ? ar.area.name : '', d.sender || ''].filter(Boolean).join(' · ');
   const th = d.files && d.files[0];
   return `<a class="doc" href="#/d/${d.id}"><div class="thumb">${th ? `<img data-thumb="${th}" alt="">` : icon(KIND_ICON[d.kind] || 'file')}</div>
-    <div class="dmain"><div class="dtitle">${esc(d.title || 'Ohne Titel')}</div><div class="dmeta">${esc(meta || KIND[d.kind] || '')}</div>${o.snippet ? `<div class="snip">${o.snippet}</div>` : ''}</div>
+    <div class="dmain"><div class="dtitle">${esc(d.title || 'Ohne Titel')}</div><div class="dmeta">${esc(meta || dtLabel(docType(d)))}</div>${o.snippet ? `<div class="snip">${o.snippet}</div>` : ''}</div>
     <div class="dright">${d.amount != null ? `<div class="amt ${d.mode === 'credit' ? 'pos' : ''}">${d.mode === 'credit' ? '+' : ''}${eur(d.amount)}</div>` : ''}${statusPill(d)}</div></a>`;
 }
 const docList = (docs, o) => (docs.length ? `<div class="card">${docs.map((d) => docRow(d, o)).join('')}</div>` : `<div class="card"><div class="empty">${icon('folder')}Noch keine Dokumente</div></div>`);
 function sumBy(docs, fn) { return docs.reduce((s, d) => s + (fn(d) || 0), 0); }
 function moneyStats(docs) {
+  docs = docs.filter((d) => !d.superseded); // ersetzte Rechnungen/Bescheide zählen nicht doppelt
   const pay = docs.filter((d) => d.mode === 'pay'), ref = docs.filter((d) => d.mode === 'refund'), cr = docs.filter((d) => d.mode === 'credit');
   const inst = docs.flatMap((d) => d.installments || []);
   return {
@@ -1200,6 +1236,7 @@ function viewHome() {
   const dl = deadlines(); const dlSoon = dl.filter((x) => x.days <= 30).length;
   const contracts = S.docs.filter((d) => d.kind === 'vertrag' && d.cActive !== false).length;
   const unsorted = S.docs.filter((d) => !areaById(d.areaId)).length;
+  const review = S.docs.filter(SFILTER.review[1]).length; const clean = cleanupList().length;
   const lastYear = new Date().getFullYear() - 1;
   let banners = '';
   if (F && (F.pages.length || F.f.title) && !F.id) banners += `<a class="banner info" href="#/new">${'<div class="bi">' + icon('edit') + '</div>'}<div class="bt"><b>Unfertiger Eintrag</b>Tippen, um weiterzumachen</div>${icon('chevR')}</a>`;
@@ -1220,6 +1257,8 @@ function viewHome() {
     <a class="chip" href="#/report/${lastYear}">${icon('chart')}Übersicht ${lastYear}</a>
     <a class="chip" href="#/reports">${icon('list')}Alle Übersichten</a>
     ${unsorted ? `<a class="chip hot" href="#/unsorted">${icon('box')}Unsortiert<span class="n">${unsorted}</span></a>` : ''}
+    ${review ? `<a class="chip hot" href="#/search?f=review">${icon('landmark')}Zu prüfen<span class="n">${review}</span></a>` : ''}
+    ${clean ? `<a class="chip" href="#/aufraeumen">${icon('archive')}Aufräumen<span class="n">${clean}</span></a>` : ''}
   </div>
   <div class="section">
     <div class="sec-h"><span>Bereiche</span><a href="#/structure">Anpassen</a></div>
@@ -1384,40 +1423,47 @@ const notFound = () => topbar('Nicht gefunden') + `<div class="section"><div cla
 /* ---------- Dokument ---------- */
 async function viewDoc(id) {
   const d = S.docs.find((x) => x.id === id); if (!d) return notFound();
-  const ar = areaById(d.areaId); const s = ar ? subOf(ar.area, d.subId) : null; const y = docYear(d);
-  const col = ar ? ar.group.color : 'slate';
+  const ar = areaById(d.areaId); const s = ar ? subOf(ar.area, d.subId) : null; const y = docYear(d); const dt = docType(d);
   const crumbs = ar ? `<div class="crumbs"><a href="#/g/${ar.group.id}">${esc(ar.group.name)}</a><a href="#/a/${ar.area.id}">${esc(ar.area.name)}</a>${y ? `<a href="#/a/${ar.area.id}/y/${y}">${y}</a>` : ''}${s ? `<a href="#/a/${ar.area.id}/s/${s.id}">${esc(s.name)}</a>` : ''}</div>` : `<div class="crumbs"><a href="#/unsorted">Unsortiert</a></div>`;
   const kv = [];
-  kv.push(['Art', KIND[d.kind] || 'Dokument']);
-  if (d.date) kv.push(['Datum', fmtDate(d.date)]);
+  kv.push(['Dokumenttyp', esc(dtLabel(dt))]);
+  if (d.periodFrom && d.periodTo) kv.push(['Zeitraum', `${fmtDate(d.periodFrom)} – ${fmtDate(d.periodTo)}`]);
+  if (d.date) kv.push([d.kind === 'bescheid' ? 'Bescheiddatum' : 'Datum', fmtDate(d.date)]);
+  if (d.received) kv.push(['Eingegangen', fmtDate(d.received)]);
+  if (d.served) kv.push(['Zugestellt', fmtDate(d.served)]);
   if (d.sender) kv.push(['Absender', esc(d.sender)]);
   if (d.ref) kv.push(['Aktenzeichen / Nr.', esc(d.ref)]);
+  for (const [k, v] of Object.entries(d.ids || {})) if (v && MASKED.has(k)) kv.push([esc(ID_NAMES[k] || k), esc(rxMask(k, v))]);
   for (const [k, v] of Object.entries(d.custom || {})) if (v) kv.push([esc(k), /^\d{4}-\d\d-\d\d$/.test(v) ? fmtDate(v) : esc(v)]);
-  if (d.tax) kv.push(['Steuererklärung', 'relevant']);
+  const marks = (d.marks || []).filter((k) => MARKS[k]);
   let money = '';
   if (d.mode && d.mode !== 'none') {
     const qa = [];
-    if (d.mode === 'pay' && d.status === 'offen') qa.push(['bezahlt', 'Als bezahlt markieren', 'check']);
+    if (d.mode === 'pay' && ['offen', 'lastschrift'].includes(d.status)) qa.push(['bezahlt', d.status === 'lastschrift' ? 'Abgebucht' : 'Als bezahlt markieren', 'check']);
     if (d.mode === 'refund' && d.status === 'offen') qa.push(['eingereicht', 'Als eingereicht markieren', 'upload']);
     if (d.mode === 'refund' && d.status === 'eingereicht') qa.push(['erstattet', 'Erstattet', 'check'], ['teilweise', 'Teilweise', 'euro'], ['abgelehnt', 'Abgelehnt', 'x']);
     if (d.mode === 'credit' && d.status === 'erwartet') qa.push(['erhalten', 'Geld erhalten', 'check']);
     const rows = [];
-    if (d.due) rows.push([d.mode === 'refund' ? 'Einreichen bis' : 'Fällig', fmtDate(d.due) + dueHint(d.due, isOpen(d))]);
+    if (d.due) rows.push([d.mode === 'refund' ? 'Einreichen bis' : d.status === 'lastschrift' ? 'Abbuchung am' : d.mode === 'credit' ? 'Erwartet bis' : 'Fällig', fmtDate(d.due) + dueHint(d.due, isOpen(d))]);
+    if (d.dueNote) rows.push(['', `<span class="small muted">${esc(d.dueNote)}</span>`]);
     if (d.submitted) rows.push(['Eingereicht am', fmtDate(d.submitted)]);
     if (d.mode === 'refund' && d.refunded != null) rows.push(['Erstattet', eur(d.refunded)]);
     if (d.doneDate) rows.push(['Erledigt am', fmtDate(d.doneDate)]);
     money = `<div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><div class="small muted">${esc(MODE[d.mode])}</div><div class="bigamt ${d.mode === 'credit' ? 'pos' : ''}">${d.amount != null ? (d.mode === 'credit' ? '+' : '') + eur(d.amount) : '–'}</div></div>${statusPill(d)}</div>
+      ${d.status === 'lastschrift' ? `<div class="rnote">SEPA-Lastschrift: keine Überweisung nötig – auf Kontodeckung zum Abbuchungstag achten. Danach wird automatisch „Bezahlt“ gesetzt.</div>` : ''}
       ${rows.length ? `<dl class="kv" style="margin-top:12px">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}
-      ${qa.length ? `<div class="actions">${qa.map(([v, l, ic]) => `<button class="btn sm ${v === 'abgelehnt' ? 'danger' : 'soft'}" data-act="quick" data-id="${d.id}" data-v="${v}">${icon(ic)}${l}</button>`).join('')}</div>` : ''}
+      ${qa.length && !d.superseded ? `<div class="actions">${qa.map(([v, l, ic]) => `<button class="btn sm ${v === 'abgelehnt' ? 'danger' : 'soft'}" data-act="quick" data-id="${d.id}" data-v="${v}">${icon(ic)}${l}</button>`).join('')}</div>` : ''}
       ${d.due && mainOpen(d) ? `<div class="actions">${calBtn(d, calType(d), d.due)}</div>` : ''}</div>`;
   }
-  let appeal = '';
-  const ap = appealOf(d);
-  if (ap) {
-    const dd = daysUntil(ap);
-    appeal = `<div class="card pad"><div class="small muted">Einspruchs-/Widerspruchsfrist${d.appealDue ? '' : ' (berechnet)'}</div><div style="font-weight:800;font-size:19px;margin-top:2px">${fmtDate(ap)}${dd >= 0 ? ` <span class="pill ${dd <= 7 ? 'warn' : 'grey'}">${dd === 0 ? 'heute' : 'noch ' + dd + ' Tage'}</span>` : ' <span class="pill grey">abgelaufen</span>'}</div>
-    ${d.appealDue ? '' : `<div class="rnote">Bescheiddatum + 4 Tage (Bekanntgabe, § 122 Abs. 2 Nr. 1 AO / § 41 Abs. 2 VwVfG) + 1 Monat; Wochenende und bundesweite Feiertage berücksichtigt. Maßgeblich ist die Rechtsbehelfsbelehrung im Bescheid.</div>`}
-    ${dd >= 0 ? `<div class="actions">${calBtn(d, 'Einspruch/Widerspruch bis', ap)}</div>` : ''}</div>`;
+  // Fristen aus dem Regelwerk
+  const legal = docDeadlines(d, true).filter((x) => !['Termin', 'Rate fällig', 'Frist', 'Abbuchung', calType(d)].includes(x.type) && !(ar && (ar.area.fields || []).some((cf) => cf.name === x.type)));
+  let fristen = '';
+  if (legal.length || (d.kind === 'bescheid' && d.appealWatch !== false)) {
+    const isB = d.kind === 'bescheid' && d.appealWatch !== false && !d.superseded;
+    const st = d.appealFiled ? `<span class="pill rose">Einspruch/Widerspruch eingelegt${d.appealFiledDate ? ' am ' + fmtDate(d.appealFiledDate) : ''}</span>` : d.reviewed ? `<span class="pill ok">geprüft</span>` : isB ? '<span class="pill pur">Zu prüfen</span>' : '';
+    fristen = `<div class="card pad"><div class="cardh">${icon('clock')}Fristen ${st}</div>${legal.map((x) => dlRow(x, true)).join('') || '<div class="small muted">Für die Berechnung fehlt das Datum des Schreibens.</div>'}
+      ${isB ? `<div class="rnote">Bekanntgabe am 4. Tag nach Aufgabe zur Post. Maßgeblich ist die Rechtsbehelfsbelehrung im Bescheid. ${d.served ? '' : ['mahnbescheid', 'vollstreckung', 'bussgeld'].includes(dt) ? 'Zustelldatum (Umschlag) unter „Bearbeiten“ eintragen. ' : ''}</div>
+      <div class="actions">${!d.reviewed && !d.appealFiled ? `<button class="btn sm soft" data-act="reviewDoc" data-id="${d.id}">${icon('check')}Geprüft – alles korrekt</button><button class="btn sm" data-act="appealFiled" data-id="${d.id}">${icon('landmark')}Einspruch eingelegt</button>` : `<button class="btn sm" data-act="reviewReset" data-id="${d.id}">${icon('rotate')}Wieder offen</button>`}</div>` : ''}</div>`;
   }
   let extra = '';
   if (d.apptDate) {
@@ -1427,7 +1473,7 @@ async function viewDoc(id) {
       ${n >= 0 ? `<div class="actions">${calBtn(d, 'Termin', d.apptDate, d.apptTime)}</div>` : ''}</div>`;
   }
   if ((!d.mode || d.mode === 'none') && d.due) {
-    extra += `<div class="card pad"><div class="cardh">${icon('clock')}Frist</div><div class="big2">${fmtDate(d.due)} ${d.dueDone ? '<span class="pill ok">erledigt</span>' : dueHint(d.due, true)}</div>${d.dueNote ? `<div class="rnote">berechnet: ${esc(d.dueNote)}</div>` : ''}
+    extra += `<div class="card pad"><div class="cardh">${icon('clock')}Frist</div><div class="big2">${fmtDate(d.due)} ${d.dueDone ? '<span class="pill ok">erledigt</span>' : dueHint(d.due, true)}</div>${d.dueNote ? `<div class="rnote">${esc(d.dueNote)}</div>` : ''}
       <div class="actions"><button class="btn sm ${d.dueDone ? '' : 'soft'}" data-act="dueDone" data-id="${d.id}">${icon(d.dueDone ? 'rotate' : 'check')}${d.dueDone ? 'Wieder öffnen' : 'Erledigt'}</button>${!d.dueDone && d.due >= today() ? calBtn(d, 'Frist', d.due) : ''}</div></div>`;
   }
   if ((d.installments || []).length) {
@@ -1438,45 +1484,70 @@ async function viewDoc(id) {
   }
   let contract = '';
   if (d.kind === 'vertrag') {
-    const cb = cancelBy(d); const mc = monthlyCost(d);
-    const rows = [];
-    rows.push(['Status', d.cActive === false ? 'beendet' : 'läuft']);
+    const mc = monthlyCost(d); const rows = [];
+    rows.push(['Status', d.cActive === false ? 'beendet' : d.cancelled ? 'gekündigt' + (d.cEnd ? ' zum ' + fmtDate(d.cEnd) : '') : 'läuft']);
     if (d.cStart) rows.push(['Beginn', fmtDate(d.cStart)]);
-    if (d.cEnd) rows.push(['Laufzeit bis / Verlängerung', fmtDate(d.cEnd)]);
+    if (d.cEnd) rows.push(['Laufzeit bis', fmtDate(d.cEnd) + (d.autoRenew ? ' <span class="small muted">(verlängert sich)</span>' : '')]);
     if (d.cNotice) rows.push(['Kündigungsfrist', NOTICE[d.cNotice] || d.cNotice]);
-    if (cb) rows.push(['Kündigen bis', `<b>${fmtDate(cb)}</b>${dueHint(cb, true)}`]);
     if (d.cCost != null) rows.push(['Kosten', `${eur(d.cCost)} ${INTERVAL[d.cInterval || 'm'][0]}${mc != null && d.cInterval && d.cInterval !== 'm' ? ` (≈ ${eur(mc)}/Monat)` : ''}`]);
-    contract = `<div class="card pad"><div class="small muted" style="margin-bottom:8px">Vertrag</div><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
-    ${cb && cb >= today() && d.cActive !== false ? `<div class="actions">${calBtn(d, 'Kündigen bis', cb)}</div>` : ''}</div>`;
+    contract = `<div class="card pad"><div class="small muted" style="margin-bottom:8px">Vertrag</div><dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>`;
   }
+  // Vorgang (Verknüpfungen in beide Richtungen)
+  const linked = [...new Set([...(d.links || []), ...S.docs.filter((x) => (x.links || []).includes(d.id)).map((x) => x.id)])].map((lid) => S.docs.find((x) => x.id === lid)).filter(Boolean);
+  const sup = d.superseded ? S.docs.find((x) => x.id === d.superseded) : null;
+  const vorgang = linked.length ? `<div class="card"><div class="subh">Vorgang<span class="c">${linked.length + 1} Dokumente</span></div>${sup ? `<div class="rnote" style="padding:10px 15px 0">Ersetzt durch „${esc(sup.title)}“ – nur das neueste Dokument zählt für Beträge und Fristen.</div>` : ''}${linked.sort(byDateDesc).map((x) => docRow(x, { showArea: true })).join('')}</div>` : '';
+  // Aufbewahrung
+  const ret = retentionAdvice(d);
+  const keepCard = (() => {
+    const ar2 = areaById(d.areaId);
+    if (ar2 && ar2.area.retainMonths) { const r = retentionOf(d);
+      return `<div class="card pad"><div class="cardh">${icon('clock')}Aufbewahrung</div><div style="font-weight:650">${r ? `Wird am ${fmtDate(r.until)} automatisch aussortiert` : 'Wird dauerhaft behalten'}</div>${r ? `<div class="rnote">${r.months} Monate nach ${d.apptDate ? 'dem Termin' : 'dem Datum'}; danach noch ${TRASH_DAYS} Tage im Papierkorb wiederherstellbar.</div>` : ''}
+        <div class="actions"><button class="btn sm ${r ? 'soft' : ''}" data-act="keepDoc" data-id="${d.id}">${icon(r ? 'star' : 'clock')}${r ? 'Dauerhaft behalten' : 'Automatisch aussortieren'}</button></div></div>`; }
+    if (!ret) return '';
+    if (ret.forever) return `<div class="card pad"><div class="cardh">${icon('archive')}Aufbewahrung</div><div style="font-weight:650">Dauerhaft aufbewahren</div><div class="rnote">${esc(ret.basis)}</div></div>`;
+    const over = ret.until < today();
+    if (ret.pending) return `<div class="card pad"><div class="cardh">${icon('archive')}Aufbewahrung</div><div style="font-weight:650">Aufbewahren mindestens bis ${fmtDate(ret.until)}</div><div class="rnote">${esc(ret.label)} · ${esc(ret.art)}: ${esc(ret.basis)}. Außerdem ${esc(ret.pending)}.</div></div>`;
+    return `<div class="card pad"><div class="cardh">${icon('archive')}Aufbewahrung ${over && !d.keep ? '<span class="pill grey">abgelaufen</span>' : ''}</div><div style="font-weight:650">${d.keep ? 'Wird dauerhaft behalten' : `Aufbewahren bis ${fmtDate(ret.until)}`}</div><div class="rnote">${esc(ret.label)} · ${esc(ret.art)}: ${esc(ret.basis)}${over && !d.keep ? '. Die App schlägt das Löschen vor, löscht aber nicht selbst.' : ''}</div>
+      ${over && !d.keep ? `<div class="actions"><button class="btn sm danger" data-act="cleanDel" data-id="${d.id}">${icon('trash')}Löschen</button><button class="btn sm" data-act="cleanKeep" data-id="${d.id}">${icon('star')}Behalten</button></div>` : ''}</div>`;
+  })();
   const pages = (d.files || []).map((fid, i) => `<div class="pg" data-file="${fid}" data-i="${i}"><span class="spin"></span></div>`).join('');
-  return topbar(d.title || 'Dokument', { sub: KIND[d.kind] || '', fallback: ar ? '#/a/' + ar.area.id : '#/',
+  return topbar(d.title || 'Dokument', { sub: dtLabel(dt), fallback: ar ? '#/a/' + ar.area.id : '#/',
     actions: `<button class="iconbtn" data-act="go" data-h="#/edit/${d.id}" aria-label="Bearbeiten">${icon('edit')}</button><button class="iconbtn" data-act="docMenu" data-id="${d.id}" aria-label="Mehr">${icon('more')}</button>` }) +
     (pages ? `<div class="pager" id="pager">${pages}</div>` : '') +
     `<div class="section">
       <div class="card pad">${crumbs}<div style="font-weight:800;font-size:20px;margin:12px 0 10px;letter-spacing:-.01em">${esc(d.title || 'Ohne Titel')}</div><dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
-      ${(d.tags || []).length ? `<div class="tags" style="margin:12px 0 0">${d.tags.map((t) => `<span class="tg plain">${esc(t)}</span>`).join('')}</div>` : ''}</div>
-      ${money}${extra}${appeal}${contract}
+      ${marks.length || d.tax ? `<div class="tags" style="margin:12px 0 0">${marks.map((k) => `<span class="tg plain mkp">${esc(MARKS[k].label)}</span>`).join('')}${d.tax && !marksTax(marks) ? '<span class="tg plain mkp">Steuerrelevant</span>' : ''}</div>` : ''}
+      ${(d.tags || []).length ? `<div class="tags" style="margin:10px 0 0">${d.tags.map((t) => `<span class="tg plain">${esc(t)}</span>`).join('')}</div>` : ''}</div>
+      ${money}${fristen}${extra}${contract}${vorgang}
       ${d.note ? `<div class="card pad"><div class="small muted" style="margin-bottom:6px">Notiz</div><div style="white-space:pre-wrap">${esc(d.note)}</div></div>` : ''}
+      ${keepCard}
+      ${(d.hits || []).length ? `<div class="card pad"><details class="ocr"><summary>${icon('sparkle')}Warum so eingeordnet?</summary><div class="tags" style="margin-top:10px">${d.hits.map((h) => `<span class="tg plain">${esc(h)}</span>`).join('')}</div>${d.conf ? `<div class="small muted">Konfidenz Typ ${Math.round((d.conf.type || 0) * 100)} % · Bereich ${Math.round((d.conf.area || 0) * 100)} %</div>` : ''}</details></div>` : ''}
       ${(d.files || []).length ? `<div class="card pad"><details class="ocr"><summary>${icon('text')}Erkannter Text <span class="small muted">${d.ocrState === 'pending' ? '(wird erkannt …)' : d.ocrState === 'off' ? '(Texterkennung aus)' : d.ocr ? '' : '(kein Text)'}</span></summary><pre>${esc(d.ocr || '–')}</pre>
         <div class="actions"><button class="btn sm" data-act="reocr" data-id="${d.id}">${icon('rotate')}Text neu erkennen</button></div></details></div>` : ''}
-      ${(() => { const ar2 = areaById(d.areaId); if (!ar2 || !ar2.area.retainMonths) return ''; const r = retentionOf(d);
-        return `<div class="card pad"><div class="cardh">${icon('clock')}Aufbewahrung</div><div style="font-weight:650">${r ? `Wird am ${fmtDate(r.until)} automatisch aussortiert` : 'Wird dauerhaft behalten'}</div>${r ? `<div class="rnote">${r.months} Monate nach ${d.apptDate ? 'dem Termin' : 'dem Datum'}; danach noch ${TRASH_DAYS} Tage im Papierkorb wiederherstellbar.</div>` : ''}
-        <div class="actions"><button class="btn sm ${r ? 'soft' : ''}" data-act="keepDoc" data-id="${d.id}">${icon(r ? 'star' : 'clock')}${r ? 'Dauerhaft behalten' : 'Automatisch aussortieren'}</button></div></div>`; })()}
       <p class="small muted tc">Erstellt ${new Date(d.created).toLocaleDateString('de-DE')} · geändert ${new Date(d.updated || d.created).toLocaleDateString('de-DE')}</p>
     </div>`;
 }
+/* Aufbewahrungsempfehlung (Pflicht/Empfehlung) – Steuerbelege bis der Steuerbescheid des Jahres bestandskräftig ist */
+function retentionAdvice(d) {
+  const ar = areaById(d.areaId); const a = ar ? ar.area : null;
+  const forever = !!a && (['rente', 'lohn', 'renteIncome', 'ausweise', 'dienst'].includes(a.rk) || (a.key || '').startsWith('income-') || /zeugnis|urkunde/i.test(a.name));
+  let taxFinal = null;
+  if (d.tax) { const y = docYear(d) || (d.date ? +d.date.slice(0, 4) : null); const b = y && S.docs.find((x) => x.kind === 'bescheid' && (areaById(x.areaId) || { area: {} }).area.key === 'finanzamt' && docYear(x) === y && !x.superseded && x.id !== d.id); if (b) { const ap = appealOf(b); if (ap && ap < today()) taxFinal = ap; } }
+  return rxRetention(rulesDoc(d), { forever: forever && d.kind !== 'rechnung', taxFinal });
+}
+function cleanupList() { return S.docs.filter((d) => { if (d.keep || isOpen(d)) return false; const r = retentionAdvice(d); return r && !r.forever && !r.pending && r.until < today(); }); }
 const calType = (d) => (d.mode === 'refund' ? 'Einreichen bis' : d.mode === 'credit' ? 'Gutschrift erwartet' : d.mode === 'pay' ? 'Zahlung fällig' : 'Frist');
-function calBtn(d, type, date, time, i) {
+function calBtn(d, type, date, time, i, mini) {
   const key = type + '|' + date + (i != null ? '|' + i : ''); const done = d.cal && d.cal[key];
+  if (mini) return `<button class="iconbtn ghost cal1 ${done ? 'on' : ''}" data-act="cal" data-id="${d.id}" data-type="${esc(type)}" data-date="${date}" data-time="${time || ''}" data-key="${esc(key)}" aria-label="In Kalender">${icon(done ? 'check' : 'calendar')}</button>`;
   return `<button class="btn sm ${done ? '' : ''}" data-act="cal" data-id="${d.id}" data-type="${esc(type)}" data-date="${date}" data-time="${time || ''}" data-key="${esc(key)}">${icon(done ? 'check' : 'calendar')}${done ? 'Im Kalender' : 'In Kalender eintragen'}</button>`;
 }
 const weekday = (s) => new Intl.DateTimeFormat('de-DE', { weekday: 'long' }).format(fromIso(s));
 function dueHint(s, open) {
   if (!open) return '';
-  const n = daysUntil(s);
+  const n = daysUntil(s); const a = rxAmpel(n);
   if (n < 0) return ` <span class="pill bad">${-n} Tage überfällig</span>`;
-  if (n <= 14) return ` <span class="pill warn">${n === 0 ? 'heute' : 'in ' + n + ' Tagen'}</span>`;
+  if (n <= 14) return ` <span class="pill ${a.cls}">${a.label} · ${n === 0 ? 'heute' : 'in ' + n + ' Tagen'}</span>`;
   return '';
 }
 async function mountDoc(id) {
@@ -1556,13 +1627,14 @@ function openViewer(srcs, start) {
    Formular (neu / bearbeiten)
    ========================================================================= */
 function emptyFields() {
-  return { areaId: '', subId: '', year: '', title: '', sender: '', date: '', ref: '', kind: 'dok', mode: 'none', amount: '', status: '', due: '', submitted: '', refunded: '', doneDate: '',
-    appealWatch: true, appealDue: '', cStart: '', cEnd: '', cNotice: '', cCost: '', cInterval: 'm', cActive: true, tax: false, tags: [], note: '', custom: {},
+  return { areaId: '', subId: '', year: '', title: '', sender: '', date: '', received: today(), served: '', periodFrom: '', periodTo: '', ref: '', dtype: 'dok', kind: 'dok', mode: 'none', amount: '', status: '', due: '', submitted: '', refunded: '', doneDate: '',
+    appealWatch: true, appealDue: '', law: '', sector: '', noRbb: false, cStart: '', cEnd: '', cNotice: '', cCost: '', cInterval: 'm', cActive: true, autoRenew: false, effective: '', validUntil: '', issued: '', delivery: '',
+    tax: false, marks: [], links: [], tags: [], note: '', custom: {}, ids: {}, nk: false, widerruf: false, fs: false, prevBescheid: '',
     apptDate: '', apptTime: '', installments: [], dueDone: false, dueNote: '', keep: false };
 }
 function startDraft(ctx = {}) {
   if (F) for (const p of F.pages) if (p.url) URL.revokeObjectURL(p.url);
-  F = { id: null, pages: [], f: emptyFields(), touched: new Set(), auto: new Set(), ctx: true };
+  F = { id: null, pages: [], f: emptyFields(), touched: new Set(), auto: new Set(), ctx: true, ana: null, cands: [], linkSugg: [] };
   if (ctx.areaId && areaById(ctx.areaId)) { F.f.areaId = ctx.areaId; F.touched.add('areaId'); }
   if (ctx.subId) { F.f.subId = ctx.subId; F.touched.add('subId'); }
   if (ctx.year) { F.f.year = String(ctx.year); F.touched.add('year'); }
@@ -1574,18 +1646,19 @@ async function ensureDraft(editId, q) {
     const d = S.docs.find((x) => x.id === editId); if (!d) throw new Error('Dokument nicht gefunden');
     const f = { ...emptyFields(), ...clone(d) };
     for (const k of ['amount', 'refunded', 'cCost']) f[k] = d[k] != null ? amtStr(d[k]) : '';
-    f.year = d.year ? String(d.year) : ''; f.custom = { ...(d.custom || {}) }; f.tags = [...(d.tags || [])];
+    f.year = d.year ? String(d.year) : ''; f.custom = { ...(d.custom || {}) }; f.tags = [...(d.tags || [])]; f.marks = [...(d.marks || [])]; f.links = [...(d.links || [])];
+    f.received = d.received || ''; f.dtype = docType(d); f.kind = dtFam(f.dtype);
     f.installments = (d.installments || []).map((i) => ({ date: i.date, amount: amtStr(i.amount), paid: !!i.paid, paidDate: i.paidDate || '' }));
     const pages = [];
     for (const fid of d.files || []) { const r = await DB.get('files', fid); if (r) pages.push({ key: sid(), fileId: r.id, blob: r.blob, src: r.blob, rot: 0, enh: false, type: r.type, name: r.name, thumb: r.thumb, pages: r.pages, ocr: r.ocr ?? undefined, dirty: false, saved: true, docId: d.id }); }
     if (F) for (const p of F.pages) if (p.url) URL.revokeObjectURL(p.url);
-    F = { id: d.id, pages, f, touched: new Set(Object.keys(emptyFields())), auto: new Set() };
+    F = { id: d.id, pages, f, touched: new Set(Object.keys(emptyFields())), auto: new Set(), ana: null, cands: [], linkSugg: [] };
     return;
   }
   if (F && !F.id) return;
   const dr = await DB.get('kv', 'draft');
   if (dr && !dr.id) {
-    F = { id: null, pages: dr.pages.map((p) => ({ ...p, key: p.key || sid() })), f: { ...emptyFields(), ...dr.f }, touched: new Set(dr.touched || []), auto: new Set(dr.auto || []), ocrAuto: !!dr.ocrAuto, cands: dr.cands || [] };
+    F = { id: null, pages: dr.pages.map((p) => ({ ...p, key: p.key || sid() })), f: { ...emptyFields(), ...dr.f }, touched: new Set(dr.touched || []), auto: new Set(dr.auto || []), ocrAuto: !!dr.ocrAuto, cands: dr.cands || [], ana: dr.ana || null, linkSugg: dr.linkSugg || [] };
     for (const p of F.pages) if (p.ocr === undefined || p.ocr === null) { p.ocr = undefined; queuePageOcr(p); }
     return;
   }
@@ -1596,7 +1669,7 @@ function saveDraftSoon() {
   clearTimeout(draftT);
   draftT = setTimeout(() => {
     if (!F || F.id) return;
-    DB.put('kv', { id: null, f: F.f, touched: [...F.touched], auto: [...F.auto], ocrAuto: !!F.ocrAuto, cands: F.cands || [], pages: F.pages.map(({ url, ...p }) => p) }, 'draft').catch(console.warn);
+    DB.put('kv', { id: null, f: F.f, touched: [...F.touched], auto: [...F.auto], ocrAuto: !!F.ocrAuto, cands: F.cands || [], ana: F.ana || null, linkSugg: F.linkSugg || [], pages: F.pages.map(({ url, ...p }) => p) }, 'draft').catch(console.warn);
   }, 500);
 }
 async function clearDraft() { clearTimeout(draftT); await DB.del('kv', 'draft'); }
@@ -1617,28 +1690,55 @@ function queuePageOcr(p) {
     fail: () => { if (p.gen === gen) { p.ocr = ''; if (F && F.pages.includes(p)) onFormOcr(); } },
   });
 }
+const slimAna = (o) => ({ dtype: o.dtype, typeConf: o.typeConf, typeHits: o.typeHits, typeRules: o.typeRules, areaConf: o.areaConf, areaMode: o.areaMode, areaScore: o.areaScore, template: o.template || null,
+  warnings: o.warnings, ids: o.ids, hits: o.hits, flags: o.flags, marks: o.marks, law: o.law, sector: o.sector, rid: o.rid, contract: o.contract, amount: o.amount });
 function onFormOcr() {
   const text = F.pages.map((p) => p.ocr || '').join('\n');
-  if (!F.id) { const o = analyzeText(text); F.cands = o.candidates; applyAuto(o); }
+  if (!F.id) {
+    const o = analyzeText(text); F.ana = o.dtype ? slimAna(o) : null; F.cands = o.candidates; applyAuto(o);
+    F.linkSugg = findLinks(F.f, o, null);
+    if (!F.touched.has('links')) F.f.links = F.linkSugg.filter((x) => x.on).map((x) => x.id);
+  }
   saveDraftSoon();
   if (isFormRoute()) rerenderForm();
 }
 function applyAuto(o) {
   const f = F.f; const can = (k) => !F.touched.has(k) && (!f[k] || F.auto.has(k));
   const set = (k, v) => { if (v == null || v === '') return; if (can(k)) { f[k] = v; F.auto.add(k); F.ocrAuto = true; } };
-  if (o.areaId || o.kind || o.date || o.sender) F.ocrAuto = true;
-  if (o.areaId && can('areaId')) { f.areaId = o.areaId; F.auto.add('areaId'); if (!F.touched.has('subId')) { f.subId = ''; F.auto.delete('subId'); } }
+  if (o.dtype || o.date || o.sender) F.ocrAuto = true;
+  if (o.dtype && !F.touched.has('dtype') && (f.dtype === 'dok' || F.auto.has('dtype'))) { f.dtype = o.dtype; f.kind = dtFam(o.dtype); F.auto.add('dtype'); }
+  // Bereich: nur bei sicherer Zuordnung (Konfidenz ab 0,75) automatisch, sonst Vorschlag zum Bestätigen
+  if (o.areaId && o.areaMode === 'auto' && can('areaId')) { f.areaId = o.areaId; F.auto.add('areaId'); if (!F.touched.has('subId')) { f.subId = ''; F.auto.delete('subId'); } }
+  else if (o.areaMode !== 'auto' && F.auto.has('areaId') && !F.touched.has('areaId')) { f.areaId = ''; f.subId = ''; F.auto.delete('areaId'); F.auto.delete('subId'); }
   if (f.areaId && o.subByArea[f.areaId]) set('subId', o.subByArea[f.areaId]);
-  if (o.kind && !F.touched.has('kind') && (f.kind === 'dok' || F.auto.has('kind'))) { f.kind = o.kind; F.auto.add('kind'); }
   set('date', o.date); set('sender', o.sender); set('ref', o.ref);
+  if (o.period) { set('periodFrom', o.period.from); set('periodTo', o.period.to); }
   const ar = areaById(f.areaId);
-  if (ar && ar.area.useYears) set('year', o.year ? String(o.year) : '');
-  if (o.amount != null) {
-    if (!F.touched.has('mode') && (f.mode === 'none' || F.auto.has('mode')) && o.mode) { f.mode = o.mode; F.auto.add('mode'); if (!f.status || F.auto.has('status')) { f.status = o.paid && o.mode === 'pay' ? 'bezahlt' : STATUS[o.mode][0][0]; F.auto.add('status'); if (o.paid && !f.doneDate) f.doneDate = o.date || today(); } }
+  if (!ar || ar.area.useYears) set('year', o.year ? String(o.year) : '');
+  if (dtFam(f.dtype) === 'bescheid') set('law', o.law); set('sector', o.sector);
+  f.ids = { ...(o.ids || {}) }; f.nk = !!o.nk; f.widerruf = !!o.widerruf; f.fs = !!o.fs; f.prevBescheid = o.prevBescheid || '';
+  const noTask = (o.flags && (o.flags.copy || o.flags.draft)) || o.verrechnung;
+  if (o.amount != null && o.mode && !noTask) {
+    if (!F.touched.has('mode') && (f.mode === 'none' || F.auto.has('mode'))) {
+      f.mode = o.mode; F.auto.add('mode');
+      if (!F.touched.has('status')) {
+        const income = o.rid === 'lohn' || o.rid === 'renteIncome';
+        f.status = o.mode === 'pay' ? (o.paid ? 'bezahlt' : o.lastschrift ? 'lastschrift' : 'offen') : o.mode === 'credit' ? (income ? 'erhalten' : 'erwartet') : STATUS[o.mode][0][0];
+        F.auto.add('status'); if (['bezahlt', 'erhalten'].includes(f.status) && !f.doneDate) f.doneDate = o.date || today();
+      }
+    }
     set('amount', amtStr(o.amount));
   }
-  if (o.due && can('due')) { f.due = o.due; F.auto.add('due'); f.dueNote = o.dueNote || ''; F.ocrAuto = true; }
-  set('apptDate', o.apptDate); set('apptTime', o.apptTime);
+  let due = o.due, note = o.dueNote || '';
+  if (o.lastschrift && o.debitDate && f.status === 'lastschrift') { due = o.debitDate; note = 'Abbuchungstag (SEPA-Lastschrift)'; }
+  if (!due && f.mode === 'pay' && f.status === 'offen' && ['rechnung', 'abrechnung'].includes(f.dtype) && (o.date || f.received)) { due = addDays(o.date || f.received, 30); note = 'kein Zahlungsziel: Verzug spätestens 30 Tage nach Zugang (§ 286 Abs. 3 BGB)'; }
+  if (!due && f.mode === 'credit' && f.status === 'erwartet' && o.date) { due = addDays(o.date, 14); note = 'Zahlungseingang nach 14 Tagen prüfen'; if (f.received && due < f.received) { due = addDays(f.received, 7); note = 'Zahlungseingang prüfen (14 Tage nach Dokumentdatum bereits vorbei)'; } }
+  if (due && can('due')) { f.due = due; F.auto.add('due'); f.dueNote = note; F.ocrAuto = true; }
+  set('apptDate', o.apptDate); set('apptTime', o.apptTime); set('appealDue', o.appealDue);
+  const c = o.contract || {};
+  if (f.kind === 'vertrag') { set('cStart', c.start); set('cEnd', c.end); set('cNotice', c.notice); if (c.autoRenew && can('autoRenew')) { f.autoRenew = true; F.auto.add('autoRenew'); } if (c.cost != null) { set('cCost', amtStr(c.cost)); set('cInterval', c.interval); } }
+  set('effective', o.effective || (f.dtype === 'kuendigung' ? c.end : ''));
+  set('validUntil', o.validUntil); set('issued', o.issued); set('delivery', o.delivery);
   if (o.installments && !F.touched.has('installments') && (!f.installments.length || F.auto.has('installments'))) {
     f.installments = o.installments.map((i) => ({ date: i.date, amount: amtStr(i.amount), paid: false })); F.auto.add('installments'); F.ocrAuto = true;
   }
@@ -1647,11 +1747,15 @@ function applyAuto(o) {
     if (ar2 && (ar2.area.fields || []).some((x) => x.name === 'Liter') && o.fuel.liters != null && !F.touched.has('cf:Liter') && !f.custom.Liter) { f.custom.Liter = amtStr(o.fuel.liters); F.auto.add('cf:Liter'); }
     if (o.fuel.type && !f.note && !F.touched.has('note')) f.note = [o.fuel.type, o.fuel.liters != null ? amtStr(o.fuel.liters) + ' l' : '', o.fuel.ppl ? o.fuel.ppl.toFixed(3).replace('.', ',') + ' €/l' : ''].filter(Boolean).join(' · ');
   }
+  if (!F.touched.has('marks')) { f.marks = [...(o.marks || [])]; if (!F.touched.has('tax')) { f.tax = marksTax(f.marks); if (f.tax) F.auto.add('tax'); } }
+  if (o.flags && o.flags.copy && !f.tags.includes('Kopie')) f.tags.push('Kopie');
   if (can('title')) {
-    let t = suggestTitle(f);
-    if (o.fuel) t = `Tanken ${o.date ? fmtDate(o.date).slice(0, 6) : ''}${f.sender ? ' – ' + f.sender : ''}`.replace('  ', ' ');
-    if (o.apptDate && (!o.kind || o.kind === 'dok')) t = `Termin ${fmtDate(o.apptDate).slice(0, 6)}${f.sender ? ' – ' + f.sender : ''}`;
-    if (t) { f.title = t; F.auto.add('title'); }
+    let tt = '';
+    if (o.template && o.template.title && (!f.areaId || f.areaId === (o.candidates[0] || {}).areaId)) tt = fillPattern(o.template.title, f.sender, periodLabel(f) || f.year || '');
+    if (!tt) tt = suggestTitle(f);
+    if (o.fuel) tt = `Tanken ${o.date ? fmtDate(o.date).slice(0, 6) : ''}${f.sender ? ' – ' + f.sender : ''}`.replace('  ', ' ');
+    else if (o.apptDate && ['termin', 'dok'].includes(f.dtype)) tt = `Termin ${fmtDate(o.apptDate).slice(0, 6)}${f.sender ? ' – ' + shortSender(f.sender) : ''}`;
+    if (tt) { f.title = tt; F.auto.add('title'); }
   }
 }
 const isFormRoute = () => /^#\/(new|edit)/.test(location.hash);
@@ -1663,6 +1767,7 @@ function inp(name, value, attrs = '') { return `<input class="inp ${F.auto.has(n
 function seg(name, opts, value) { return `<div class="seg">${opts.map(([k, l]) => `<button type="button" class="${k === value ? 'on' : ''}" data-act="seg" data-f="${name}" data-v="${k}">${esc(l)}</button>`).join('')}</div>`; }
 function dl(id, list) { return `<datalist id="${id}">${list.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>`; }
 function fld(label, html, hint = '') { return `<label class="fld"><span>${label}${hint ? `<em>${hint}</em>` : ''}</span>${html}</label>`; }
+function tgl(name, label, sub, on) { return `<label class="toggle"><span class="tl">${label}${sub ? `<small>${sub}</small>` : ''}</span><span class="sw"><input type="checkbox" data-f="${name}" ${on ? 'checked' : ''}><i></i></span></label>`; }
 function ocrStateHtml() {
   if (!F || !F.pages.length) return '';
   if (S.settings.ocr === false) return `${icon('info')}Texterkennung ist ausgeschaltet`;
@@ -1676,95 +1781,158 @@ function viewForm() {
     `<div class="section" id="form">${formInner()}</div>
     <div class="savebar"><div class="savebar-in"><button class="btn" data-act="cancelForm">Abbrechen</button><button class="btn primary" data-act="saveForm">${icon('check')}Speichern</button></div></div>`;
 }
+/* Formularwerte → Dokument (für Vorschau der Fristen und zum Speichern) */
+function formToDoc(f, base = {}) {
+  const ar = areaById(f.areaId); const fam = dtFam(f.dtype || 'dok'); const money = f.mode && f.mode !== 'none';
+  const useYears = ar ? ar.area.useYears : false;
+  return {
+    ...base, areaId: ar ? f.areaId : null, subId: ar && subOf(ar.area, f.subId) ? f.subId : null,
+    year: useYears ? (parseInt(f.year, 10) || (f.periodFrom ? +f.periodFrom.slice(0, 4) : f.date ? +f.date.slice(0, 4) : new Date().getFullYear())) : null,
+    title: String(f.title || '').trim() || suggestTitle(f) || dtLabel(f.dtype), sender: String(f.sender || '').trim(), date: f.date || '', ref: String(f.ref || '').trim(),
+    dtype: f.dtype || 'dok', kind: fam, received: f.received || '', served: fam === 'bescheid' ? f.served || '' : '', periodFrom: f.periodFrom || '', periodTo: f.periodTo || '',
+    mode: f.mode, amount: money ? parseAmount(f.amount) : null, status: money ? f.status || STATUS[f.mode][0][0] : '',
+    due: f.due || '', submitted: f.mode === 'refund' ? f.submitted : '', refunded: f.mode === 'refund' ? parseAmount(f.refunded) : null, doneDate: money ? f.doneDate : '',
+    appealWatch: f.appealWatch !== false, appealDue: fam === 'bescheid' ? f.appealDue : '', law: f.law || '', sector: f.sector || '', noRbb: !!f.noRbb,
+    cStart: fam === 'vertrag' ? f.cStart : '', cEnd: fam === 'vertrag' ? f.cEnd : '', cNotice: fam === 'vertrag' ? f.cNotice : '',
+    cCost: fam === 'vertrag' ? parseAmount(f.cCost) : null, cInterval: f.cInterval || 'm', cActive: f.cActive !== false, autoRenew: fam === 'vertrag' && !!f.autoRenew,
+    effective: f.effective || '', validUntil: f.validUntil || '', issued: f.issued || '', delivery: f.delivery || '',
+    keep: !!f.keep, apptDate: f.apptDate || '', apptTime: f.apptDate ? f.apptTime || '' : '',
+    dueDone: !money ? !!f.dueDone : false, dueNote: f.due ? f.dueNote || '' : '',
+    installments: (f.installments || []).filter((i) => i.date || i.amount).map((i) => ({ date: i.date || '', amount: parseAmount(i.amount), paid: !!i.paid, paidDate: i.paidDate || '' })).sort((a, b) => a.date.localeCompare(b.date)),
+    tax: !!f.tax, marks: [...(f.marks || [])], links: [...(f.links || [])], ids: { ...(f.ids || {}) }, nk: !!f.nk, widerruf: !!f.widerruf, fs: !!f.fs,
+    tags: [...f.tags], note: f.note, custom: Object.fromEntries(Object.entries(f.custom).filter(([, v]) => v !== '' && v != null)),
+  };
+}
+const DT_GROUPS = [['Bescheide', ['bescheid', 'aenderung', 'vorlaeufig', 'schreiben', 'bussgeld', 'anhoerung', 'antrag']], ['Geld', ['rechnung', 'kassenbon', 'abrechnung', 'gutschrift', 'mahnung', 'inkasso', 'mahnbescheid', 'vollstreckung', 'kontoauszug']], ['Verträge', ['vertrag', 'police', 'kuendigung', 'preisaenderung', 'mieterhoehung', 'bestellung']], ['Sonstiges', ['bescheinigung', 'termin', 'ausweis', 'ticket', 'werbung', 'dok']]];
+function confPill(c) { return c >= 0.75 ? `<span class="pill ok">sicher · ${Math.round(c * 100)} %</span>` : c >= 0.5 ? `<span class="pill warn">Vorschlag · ${Math.round(c * 100)} %</span>` : `<span class="pill grey">unsicher · ${Math.round(c * 100)} %</span>`; }
+function dlRow(x, withCal) {
+  const n = x.date ? daysUntil(x.date) : null; const amp = n != null ? rxAmpel(n) : null;
+  return `<div class="dlr"><div class="dlt"><b>${esc(x.type)}</b>${x.date ? ` <span>${weekday(x.date).slice(0, 2)}, ${fmtDate(x.date)}${x.time ? ' · ' + x.time + ' Uhr' : ''}</span>` : ''}${x.basis || x.note ? `<small>${esc([x.basis, x.note].filter(Boolean).join(' · '))}</small>` : ''}</div>
+    ${amp && x.task !== false ? `<span class="pill ${amp.cls}">${amp.label}${n >= 0 ? ' · ' + (n === 0 ? 'heute' : n + ' T.') : ' · ' + -n + ' T.'}</span>` : x.task === false ? '<span class="pill grey">Info</span>' : ''}
+    ${withCal && x.date && n >= 0 && x.task !== false ? calBtn(x.d, x.type, x.date, x.time, x.i, true) : ''}</div>`;
+}
 function formInner() {
-  const f = F.f; const ar = areaById(f.areaId); const a = ar ? ar.area : null;
-  let areaSel = `<select class="inp ${F.auto.has('areaId') ? 'auto' : ''}" data-f="areaId"><option value="">– Bereich wählen –</option>${groups().map((g) => `<optgroup label="${esc(g.name)}">${g.areas.filter((x) => !x.archived).map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}${allAreas().some((x) => x.area.archived) ? `<optgroup label="Archiv (frühere Lebenssituation)">${allAreas().filter((x) => x.area.archived).map(({ area: x }) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''}<option value="__new">+ Neuer Bereich …</option></select>`;
-  const subOpts = a ? [['', '– ohne –'], ...a.subs.map((s) => [s.id, s.name]), ['__new', '+ Neuer Unterpunkt …']] : [['', 'erst Bereich wählen']];
+  const f = F.f; const ar = areaById(f.areaId); const a = ar ? ar.area : null; const dt = f.dtype || 'dok'; const fam = dtFam(dt); const A = F.ana;
+  const realAreas = (arch) => groups().map((g) => ({ g, l: g.areas.filter((x) => !!x.archived === arch) })).filter((x) => x.l.length);
+  let areaSel = `<select class="inp ${F.auto.has('areaId') ? 'auto' : ''}" data-f="areaId"><option value="">– Bereich wählen (sonst „Unsortiert“) –</option>${realAreas(false).map(({ g, l }) => `<optgroup label="${esc(g.name)}">${l.map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}`;
+  const vopts = Object.keys(VAREAS).filter((k) => !allAreas().some((x) => x.area.rk === k));
+  areaSel += `<optgroup label="Neu anlegen (Regelwerk)">${vopts.map((k) => `<option value="v:${k}" ${'v:' + k === f.areaId ? 'selected' : ''}>${esc(VAREAS[k].name)}</option>`).join('')}</optgroup>`;
+  areaSel += `${realAreas(true).length ? `<optgroup label="Archiv (frühere Lebenssituation)">${realAreas(true).flatMap(({ l }) => l).map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''}<option value="__new">+ Eigener Bereich …</option></select>`;
+  const subOpts = a ? [['', '– ohne –'], ...a.subs.map((s) => [s.id, s.name]), ...(a.virtual ? [] : [['__new', '+ Neuer Unterpunkt …']])] : [['', 'erst Bereich wählen']];
+  const dtSel = `<select class="inp ${F.auto.has('dtype') ? 'auto' : ''}" data-f="dtype">${DT_GROUPS.map(([g, l]) => `<optgroup label="${g}">${l.map((k) => `<option value="${k}" ${k === dt ? 'selected' : ''}>${esc(dtLabel(k))}</option>`).join('')}</optgroup>`).join('')}</select>`;
   const yrs = []; const cy = new Date().getFullYear(); for (let y = cy + 1; y >= cy - 15; y--) yrs.push(String(y));
   const senderPresets = [...(a ? a.senders : []), ...groups().flatMap((g) => g.areas.flatMap((x) => x.senders || []))];
   const titlePresets = a ? a.subs.map((s) => s.t || s.name) : [];
+  // ---------- Seiten ----------
   const pagesHtml = F.pages.map((p, i) => {
     if (!p.url && p.thumb) p.url = URL.createObjectURL(p.thumb);
     const pdf = p.type === 'application/pdf'; const gen = !pdf && !isImg(p.type);
-    return `<div class="page"><div class="pimg" data-act="pview" data-k="${p.key}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="tc small" style="padding:6px;word-break:break-all">${icon(pdf ? 'file' : gen ? 'file' : 'image')}<br>${gen ? esc(p.name.slice(0, 28)) : ''}</div>`}<span class="badge">${pdf ? 'PDF' + (p.pages > 1 ? ' · ' + p.pages + ' S.' : '') : gen ? fileExt(p).toUpperCase() : 'S. ' + (i + 1)}</span></div>
-      <div class="pact">${pdf || gen ? '' : `<button data-act="prot" data-k="${p.key}" aria-label="Drehen">${icon('rotate')}</button><button class="${p.enh ? 'on' : ''}" data-act="penh" data-k="${p.key}" aria-label="Scan-Optik">${icon('sun')}</button>`}${i > 0 ? `<button data-act="pleft" data-k="${p.key}" aria-label="Nach vorne">${icon('chevL')}</button>` : ''}<button data-act="pdel" data-k="${p.key}" aria-label="Entfernen">${icon('trash')}</button></div></div>`;
+    return `<div class="page"><div class="pimg" data-act="pview" data-k="${p.key}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="tc small" style="padding:6px;word-break:break-all">${icon(pdf ? 'file' : gen ? 'file' : 'image')}<br>${gen ? esc(p.name.slice(0, 28)) : ''}</div>`}<span class="badge">${pdf ? 'PDF' + (p.pages > 1 ? ' · ' + p.pages + ' S.' : '') : gen ? fileExt(p).toUpperCase() : 'S. ' + (i + 1)}</span>${p.crop ? `<span class="cropb">${p.crop === 'doc' ? 'erkannt' : p.crop === 'frame' ? 'Rahmen' : 'zugeschnitten'}</span>` : ''}</div>
+      <div class="pact">${pdf || gen ? '' : `<button data-act="pcrop" data-k="${p.key}" aria-label="Zuschneiden">${icon('crop')}</button><button data-act="prot" data-k="${p.key}" aria-label="Drehen">${icon('rotate')}</button><button class="${p.enh ? 'on' : ''}" data-act="penh" data-k="${p.key}" aria-label="Scan-Optik">${icon('sun')}</button>`}${i > 0 ? `<button data-act="pleft" data-k="${p.key}" aria-label="Nach vorne">${icon('chevL')}</button>` : ''}<button data-act="pdel" data-k="${p.key}" aria-label="Entfernen">${icon('trash')}</button></div></div>`;
   }).join('');
-  const autoBar = F.ocrAuto && F.auto.size && !F.id ? `<div class="autobar">${icon('sparkle')}<div><b>Automatisch ausgefüllt</b> – lila markierte Felder bitte kurz prüfen.</div></div>` : '';
+  // ---------- Erkennung ----------
+  let erk = '';
   const cands = (F.cands || []).filter((c) => areaById(c.areaId));
-  const suggCard = cands.length && !F.id ? `<div class="fcard"><h3>${icon('sparkle')}Vorschlag für die Ablage</h3>${cands.map((c, i) => {
-    const ar2 = areaById(c.areaId); const s2 = subOf(ar2.area, c.subId); const on = c.areaId === f.areaId && (!c.subId || c.subId === f.subId);
-    return `<button class="cand ${on ? 'on' : ''}" data-act="pickCand" data-i="${i}"><div class="ics" style="${cvars(ar2.group.color)}">${icon(ar2.area.icon)}</div>
-      <div class="ct"><b>${esc(ar2.area.name)}${s2 ? ' › ' + esc(s2.name) : ''}</b><small>${esc(ar2.group.name)}${c.reasons.length ? ' · ' + esc(c.reasons.join(' · ')) : ''}</small></div>
-      ${on ? `<span class="ok">${icon('check')}</span>` : `<span class="pct">${Math.round(c.conf * 100)} %</span>`}</button>`;
-  }).join('')}<div class="small muted" style="margin-top:8px">Die App lernt mit: Je mehr du ablegst, desto genauer werden die Vorschläge (Absender und Inhalt).</div></div>` : '';
-  const dueHintTxt = f.dueNote && F.auto.has('due') ? `<div class="hint">berechnet: ${esc(f.dueNote)}</div>` : '';
+  if (A && !F.id) {
+    const am = A.areaMode;
+    const candHtml = cands.map((c, i) => {
+      const ar2 = areaById(c.areaId); const s2 = subOf(ar2.area, c.subId); const on = c.areaId === f.areaId && (!c.subId || c.subId === f.subId);
+      return `<button class="cand ${on ? 'on' : ''}" data-act="pickCand" data-i="${i}"><div class="ics" style="${cvars(ar2.group.color)}">${icon(ar2.area.icon)}</div>
+        <div class="ct"><b>${c.virtual ? 'Neu: ' : ''}${esc(ar2.area.name)}${s2 ? ' › ' + esc(s2.name) : ''}</b><small>${c.virtual ? 'wird in „' + esc(ar2.group.name) + '“ angelegt' : esc(ar2.group.name)}${c.reasons.length ? ' · ' + esc(c.reasons.slice(0, 2).join(' · ')) : ''}</small></div>
+        ${on ? `<span class="ok">${icon('check')}</span>` : `<span class="pct">${Math.round(c.conf * 100)} %</span>`}</button>`;
+    }).join('');
+    const links = (F.linkSugg || []).map((l) => { const d2 = S.docs.find((x) => x.id === l.id); if (!d2) return ''; const on = f.links.includes(l.id);
+      return `<button class="lnk ${on ? 'on' : ''}" data-act="togLink" data-id="${l.id}"><span class="ck">${icon('check')}</span><span class="lt"><b>${esc(d2.title)}</b><small>${esc(l.why)}${d2.date ? ' · ' + fmtDate(d2.date) : ''}</small></span></button>`; }).join('');
+    const idRows = Object.entries(A.ids || {}).filter(([, v]) => v).map(([k, v]) => `<span class="tg plain">${esc((ID_NAMES[k] || k))}: ${esc(rxMask(k, v))}</span>`).join('');
+    erk = `<div class="fcard erk"><h3>${icon('sparkle')}Erkennung</h3>
+      <div class="erk-type"><div><small>Dokumenttyp</small><b>${esc(dtLabel(A.dtype))}</b></div>${confPill(A.typeConf || 0)}</div>
+      ${A.template ? `<div class="erk-line">${icon('repeat')}<span>Wiedererkannt: so schon <b>${A.template.n}×</b> abgelegt${A.template.title ? ` („${esc(fillPattern(A.template.title, f.sender, ''))}“)` : ''}</span></div>` : ''}
+      <div class="erk-sub">${!cands.length ? 'Kein Bereich sicher erkannt – bitte unten wählen, sonst landet es unter „Unsortiert“.' : am === 'auto' ? 'Ablage sicher erkannt' : am === 'suggest' ? 'Ablage-Vorschlag – bitte mit einem Tipp bestätigen' : 'Ablage unsicher – bitte auswählen'}</div>
+      ${candHtml}
+      ${(A.warnings || []).map((w) => `<div class="calc warn">${icon('alert')}<div>${esc(w)}</div></div>`).join('')}
+      ${links ? `<div class="erk-sub">Gehört vermutlich zu diesem Vorgang</div>${links}` : ''}
+      <details class="why"><summary>${icon('info')}Warum so erkannt?</summary><div class="tags" style="margin-top:8px">${(A.hits || []).map((h) => `<span class="tg plain">${esc(h)}</span>`).join('')}</div>${idRows ? `<div class="small muted" style="margin:6px 2px 4px">Erkannte Nummern</div><div class="tags">${idRows}</div>` : ''}
+        <div class="small muted" style="margin-top:6px">Die App lernt mit: Korrigierst du Bereich oder Typ, wird das beim nächsten Dokument desselben Absenders berücksichtigt.</div></details></div>`;
+  }
+  const autoBar = F.ocrAuto && F.auto.size && !F.id ? `<div class="autobar">${icon('sparkle')}<div><b>Automatisch ausgefüllt</b> – lila markierte Felder bitte kurz prüfen.</div></div>` : '';
+  // ---------- Geld ----------
+  const dueHintTxt = f.dueNote && F.auto.has('due') ? `<div class="hint">${esc(f.dueNote)}</div>` : '';
   const instRows = (f.installments || []).map((it, i) => `<div class="grid-inst"><input class="inp ${F.auto.has('installments') ? 'auto' : ''}" type="date" data-inst="${i}" data-k="date" value="${esc(it.date)}"><input class="inp ${F.auto.has('installments') ? 'auto' : ''}" inputmode="decimal" placeholder="0,00 €" data-inst="${i}" data-k="amount" value="${esc(it.amount)}"><button type="button" class="iconbtn ghost" data-act="rmInst" data-i="${i}" aria-label="Entfernen">${icon('trash')}</button></div>`).join('');
-  const instSum = (f.installments || []).reduce((a, i) => a + (parseAmount(i.amount) || 0), 0);
+  const instSum = (f.installments || []).reduce((s, i) => s + (parseAmount(i.amount) || 0), 0);
   const instBlock = f.installments && f.installments.length ? `<div class="fld" style="margin-top:8px"><span>Zahltermine / Raten <em>${eur(instSum)}</em></span>${instRows}<button type="button" class="linkbtn" data-act="addInst">${icon('plus')}Weiterer Termin</button></div>` : `<button type="button" class="linkbtn" data-act="addInst" style="margin-top:6px">${icon('plus')}Mehrere Zahltermine / Raten</button>`;
-  const showAppt = f.apptDate || F.showAppt;
-  const apptBlock = showAppt ? `<div class="grid2">${fld('Termin am', inp('apptDate', f.apptDate, 'type="date"'))}${fld('Uhrzeit', inp('apptTime', f.apptTime, 'type="time"'))}</div>` : `<button type="button" class="linkbtn" data-act="showAppt">${icon('calendar')}Termin aus dem Brief hinzufügen</button>`;
-  const freeDue = f.mode === 'none' ? fld('Frist (z. B. Unterlagen einreichen)', inp('due', f.due, 'type="date"')) + dueHintTxt : '';
-  // Geld
   let money = '';
   if (f.mode !== 'none') {
     const st = STATUS[f.mode];
     money += `<div class="grid2">${fld('Betrag (€)', inp('amount', f.amount, 'inputmode="decimal" placeholder="0,00"'))}${fld('Status', sel('status', st, f.status || st[0][0]))}</div>`;
-    money += `<div class="grid2">${fld(f.mode === 'refund' ? 'Einreichen bis' : f.mode === 'credit' ? 'Erwartet bis' : 'Fällig am', inp('due', f.due, 'type="date"'))}${f.mode === 'refund' ? fld('Eingereicht am', inp('submitted', f.submitted, 'type="date"')) : fld('Erledigt am', inp('doneDate', f.doneDate, 'type="date"'))}</div>${dueHintTxt}`;
+    money += `<div class="grid2">${fld(f.mode === 'refund' ? 'Einreichen bis' : f.mode === 'credit' ? 'Erwartet bis' : f.status === 'lastschrift' ? 'Abbuchung am' : 'Fällig am', inp('due', f.due, 'type="date"'))}${f.mode === 'refund' ? fld('Eingereicht am', inp('submitted', f.submitted, 'type="date"')) : fld('Erledigt am', inp('doneDate', f.doneDate, 'type="date"'))}</div>${dueHintTxt}`;
     if (f.mode === 'refund') money += `<div class="grid2">${fld('Erstatteter Betrag (€)', inp('refunded', f.refunded, 'inputmode="decimal" placeholder="0,00"'))}${fld('Erledigt am', inp('doneDate', f.doneDate, 'type="date"'))}</div>`;
   }
-  // Bescheid
-  let bescheid = '';
-  if (f.kind === 'bescheid') {
-    const calc = appealDeadline(f.date);
-    bescheid = `<div class="fcard"><h3>${icon('clock')}Einspruchs-/Widerspruchsfrist</h3>
-      <label class="toggle"><span class="tl">Frist überwachen<small>Erscheint unter „Fristen“</small></span><span class="sw"><input type="checkbox" data-f="appealWatch" ${f.appealWatch !== false ? 'checked' : ''}><i></i></span></label>
-      ${f.appealWatch !== false ? `${calc ? `<div class="calc">${icon('calendar')}<div>Berechnet aus dem Bescheiddatum: <b>${fmtDate(calc)}</b><br><span class="small muted">Datum + 4 Tage Bekanntgabe + 1 Monat. Abweichende Angabe im Bescheid unten eintragen.</span></div></div>` : '<div class="calc warn">Datum des Bescheids oben eintragen, dann wird die Frist berechnet.</div>'}
-      ${fld('Abweichende Frist (optional)', inp('appealDue', f.appealDue, 'type="date"'))}` : ''}</div>`;
+  // ---------- Fristen ----------
+  const prev = formToDoc(f, { id: F.id || 'new' });
+  const dls = docDeadlines(prev, true).filter((x) => x.type !== 'Termin' && !/^Rate|fällig$|^Zahlung|^Einreichen|^Gutschrift|^Abbuchung/.test(x.type) && x.type !== 'Frist');
+  let fr = dls.map((x) => dlRow(x, false)).join('');
+  if (fam === 'bescheid') {
+    fr += tgl('appealWatch', 'Einspruchs-/Widerspruchsfrist überwachen', 'Erscheint unter „Fristen“, bis der Bescheid geprüft ist', f.appealWatch !== false);
+    if (f.appealWatch !== false) {
+      if (['bescheid', 'aenderung', 'vorlaeufig', 'schreiben'].includes(dt)) fr += fld('Frist berechnen nach', sel('law', [['', 'automatisch'], ...['ao', 'sgb', 'vwvfg'].map((k) => [k, LAWS[k]])], f.law));
+      if (['mahnbescheid', 'vollstreckung', 'bussgeld'].includes(dt)) fr += fld('Zugestellt am (Datum auf dem Umschlag)', inp('served', f.served, 'type="date"'), 'Fristbeginn');
+      fr += `<div class="grid2">${fld('Abweichende Frist laut Bescheid', inp('appealDue', f.appealDue, 'type="date"'))}<div class="fld"><span>&nbsp;</span>${tgl('noRbb', 'Ohne Belehrung', '1 Jahr', !!f.noRbb)}</div></div>`;
+    }
   }
-  // Vertrag
-  let vertrag = '';
-  if (f.kind === 'vertrag') {
-    const cb = cancelBy({ kind: 'vertrag', cEnd: f.cEnd, cNotice: f.cNotice });
-    vertrag = `<div class="fcard"><h3>${icon('contract')}Vertrag</h3>
-      <label class="toggle"><span class="tl">Vertrag läuft noch</span><span class="sw"><input type="checkbox" data-f="cActive" ${f.cActive !== false ? 'checked' : ''}><i></i></span></label>
+  if (fam === 'vertrag') {
+    fr += `${tgl('cActive', 'Vertrag läuft noch', '', f.cActive !== false)}
       <div class="grid2">${fld('Beginn', inp('cStart', f.cStart, 'type="date"'))}${fld('Laufzeit bis', inp('cEnd', f.cEnd, 'type="date"'))}</div>
-      ${fld('Kündigungsfrist', sel('cNotice', Object.entries(NOTICE), f.cNotice))}
-      ${cb ? `<div class="calc">${icon('alert')}<div>Kündigen spätestens bis <b>${fmtDate(cb)}</b></div></div>` : ''}
-      <div class="grid2">${fld('Kosten (€)', inp('cCost', f.cCost, 'inputmode="decimal" placeholder="0,00"'))}${fld('Intervall', sel('cInterval', Object.entries(INTERVAL).map(([k, v]) => [k, v[0]]), f.cInterval))}</div></div>`;
+      <div class="grid2">${fld('Kündigungsfrist', sel('cNotice', Object.entries(NOTICE), f.cNotice))}<div class="fld"><span>&nbsp;</span>${tgl('autoRenew', 'Verlängert sich', 'automatisch', !!f.autoRenew)}</div></div>
+      <div class="grid2">${fld('Kosten (€)', inp('cCost', f.cCost, 'inputmode="decimal" placeholder="0,00"'))}${fld('Intervall', sel('cInterval', Object.entries(INTERVAL).map(([k, v]) => [k, v[0]]), f.cInterval))}</div>`;
   }
+  if (['preisaenderung', 'mieterhoehung', 'kuendigung'].includes(dt) || (f.marks || []).includes('sonderkuendigung')) fr += fld(dt === 'kuendigung' ? 'Vertragsende zum' : 'Gilt ab (Wirksamwerden)', inp('effective', f.effective, 'type="date"'));
+  if (dt === 'ausweis') fr += `<div class="grid2">${fld('Gültig bis', inp('validUntil', f.validUntil, 'type="date"'))}${fld('Ausgestellt am', inp('issued', f.issued, 'type="date"'))}</div>`;
+  if (dt === 'bestellung' || f.widerruf) fr += fld('Ware erhalten am', inp('delivery', f.delivery, 'type="date"'), 'Beginn der Widerrufsfrist');
+  if (f.mode === 'none') fr += fld('Eigene Frist (z. B. Unterlagen einreichen)', inp('due', f.due, 'type="date"')) + dueHintTxt;
+  const showAppt = f.apptDate || F.showAppt || dt === 'termin';
+  const apptBlock = showAppt ? `<div class="grid2">${fld('Termin am', inp('apptDate', f.apptDate, 'type="date"'))}${fld('Uhrzeit', inp('apptTime', f.apptTime, 'type="time"'))}</div>` : `<button type="button" class="linkbtn" data-act="showAppt">${icon('calendar')}Termin hinzufügen</button>`;
+  // ---------- Markierungen ----------
+  const mkHtml = Object.entries(MARKS).filter(([k]) => k !== 'vorlaeufig' || f.marks.includes(k)).map(([k, m]) => `<button type="button" class="mk ${f.marks.includes(k) ? 'on' : ''} ${F.auto.has('marks') || (!F.touched.has('marks') && f.marks.includes(k) && !F.id) ? 'auto' : ''}" data-act="togMark" data-m="${k}">${f.marks.includes(k) ? icon('check') : ''}${esc(m.label)}</button>`).join('');
   const cfId = (n) => 'dl-cf-' + n.replace(/[^\w]/g, '_');
   const custom = a && a.fields && a.fields.length ? a.fields.map((cf) => fld(esc(cf.name), `<input class="inp ${F.auto.has('cf:' + cf.name) ? 'auto' : ''}" data-f="cf:${esc(cf.name)}" value="${esc(f.custom[cf.name] || '')}" ${cf.type === 'date' ? 'type="date"' : cf.type === 'number' ? 'inputmode="decimal"' : `list="${cfId(cf.name)}"`} autocomplete="off">${cf.type === 'text' ? dl(cfId(cf.name), suggestions('cf:' + cf.name)) : ''}`)).join('') : '';
-  return `${suggCard}${autoBar}
+  const moreOpen = f.tags.length || f.note || (a && a.fields && a.fields.some((cf) => f.custom[cf.name])) || F.moreOpen;
+  return `${erk}${autoBar}
   <div class="fcard"><h3>${icon('image')}Seiten</h3>
     <div class="pages">${pagesHtml}
       <button class="addpage" data-act="addCam">${icon('camera')}Foto</button>
       <button class="addpage" data-act="addFile">${icon('image')}Galerie</button>
       <button class="addpage" data-act="addAny">${icon('upload')}Datei</button></div>
     <div class="ocrstate" id="ocrstate">${ocrStateHtml()}</div></div>
-  <div class="fcard"><h3>${icon('folder')}Ablage</h3>
-    ${fld('Bereich', areaSel)}
-    <div class="${a && a.useYears ? 'grid-sy' : ''}">${fld('Unterpunkt', sel('subId', subOpts, f.subId))}${a && a.useYears ? fld('Jahr', inp('year', f.year, 'inputmode="numeric" list="dl-year" placeholder="' + cy + '"') + dl('dl-year', yrs)) : ''}</div></div>
-  <div class="fcard"><h3>${icon('file')}Angaben</h3>
-    ${seg('kind', Object.entries(KIND), f.kind)}
-    ${fld('Titel', inp('title', f.title, 'list="dl-title" placeholder="z. B. Einkommensteuerbescheid 2025"') + dl('dl-title', suggestions('title', titlePresets)))}
+  <div class="fcard"><h3>${icon('folder')}1 · Einordnung</h3>
+    ${fld('Kategorie / Bereich', areaSel)}
+    <div class="${!a || a.useYears ? 'grid-sy' : ''}">${fld('Unterpunkt', sel('subId', subOpts, f.subId))}${!a || a.useYears ? fld('Ordner', inp('year', f.year, 'inputmode="numeric" list="dl-year" placeholder="' + cy + '"') + dl('dl-year', yrs)) : ''}</div>
+    ${fld('Dokumenttyp', dtSel)}
+    <div class="grid2">${fld('Zeitraum von', inp('periodFrom', f.periodFrom, 'type="date"'))}${fld('bis', inp('periodTo', f.periodTo, 'type="date"'))}</div>
+    <div class="small muted" style="margin:-4px 2px 0">Ordner-Jahr = Bezugszeitraum (Steuerbescheid für 2025 → 2025)</div></div>
+  <div class="fcard"><h3>${icon('file')}2 · Daten</h3>
+    ${fld('Titel', inp('title', f.title, 'list="dl-title" placeholder="z. B. Einkommensteuerbescheid – Finanzamt – 2025"') + dl('dl-title', suggestions('title', titlePresets)))}
     ${fld('Absender', inp('sender', f.sender, 'list="dl-sender" placeholder="z. B. Finanzamt"') + dl('dl-sender', suggestions('sender', senderPresets)))}
-    <div class="grid2">${fld(f.kind === 'bescheid' ? 'Bescheiddatum' : 'Datum', inp('date', f.date, 'type="date"'))}${fld('Aktenzeichen / Nr.', inp('ref', f.ref, 'list="dl-ref"') + dl('dl-ref', suggestions('ref')))}</div>
-    ${freeDue}${apptBlock}</div>
-  <div class="fcard"><h3>${icon('euro')}Geld & Status</h3>${seg('mode', Object.entries(MODE_SHORT), f.mode)}<div class="small muted" style="margin:-4px 2px 12px">${f.mode === 'pay' ? 'Ich muss zahlen (Rechnung, Nachzahlung)' : f.mode === 'refund' ? 'Ich reiche ein und bekomme Geld zurück (z. B. Arztrechnung)' : f.mode === 'credit' ? 'Ich bekomme Geld (z. B. Steuererstattung, Guthaben)' : ''}</div>${money || '<div class="small muted">Für Rechnungen, Erstattungen oder Bescheide mit Betrag oben auswählen – dann gibt es den Status-Tracker.</div>'}${instBlock}</div>
-  ${bescheid}${vertrag}
-  <div class="fcard"><h3>${icon('tag')}Weiteres</h3>
-    <label class="toggle"><span class="tl">Für Steuererklärung relevant<small>Wird in der Jahresübersicht gesammelt</small></span><span class="sw"><input type="checkbox" data-f="tax" ${f.tax ? 'checked' : ''}><i></i></span></label>
+    <div class="grid2">${fld(fam === 'bescheid' ? 'Bescheiddatum' : fam === 'rechnung' ? 'Rechnungsdatum' : 'Datum des Schreibens', inp('date', f.date, 'type="date"'))}${fld('Eingegangen am', inp('received', f.received, 'type="date"'))}</div>
+    ${fld('Aktenzeichen / Nr.', inp('ref', f.ref, 'list="dl-ref"') + dl('dl-ref', suggestions('ref')))}
+    ${apptBlock}</div>
+  <div class="fcard"><h3>${icon('euro')}3 · Betrag & Status</h3>${seg('mode', Object.entries(MODE_SHORT), f.mode)}<div class="small muted" style="margin:-4px 2px 12px">${f.mode === 'pay' ? 'Ich muss zahlen (Rechnung, Nachzahlung, Lastschrift)' : f.mode === 'refund' ? 'Ich reiche ein und bekomme Geld zurück (z. B. Arztrechnung)' : f.mode === 'credit' ? 'Ich bekomme Geld (z. B. Steuererstattung, Guthaben)' : 'Kein Geldbetrag'}</div>${money || '<div class="small muted">Für Rechnungen, Erstattungen oder Bescheide mit Betrag oben auswählen – dann gibt es den Status-Tracker.</div>'}${instBlock}</div>
+  <div class="fcard"><h3>${icon('clock')}4 · Fristen</h3>${fr || '<div class="small muted">Keine Fristen für diesen Dokumenttyp.</div>'}</div>
+  <div class="fcard"><h3>${icon('tag')}5 · Markierungen</h3><div class="mks">${mkHtml}</div>
+    ${tgl('tax', 'Für die Steuererklärung relevant', 'Wird in der Jahresübersicht gesammelt', !!f.tax)}</div>
+  <details class="fcard more" ${moreOpen ? 'open' : ''}><summary><h3>${icon('more')}Weiteres<span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">Schlagwörter, Notiz, eigene Felder</span></h3></summary>
     <div class="fld"><span>Schlagwörter</span><div class="tags">${f.tags.map((t, i) => `<span class="tg">${esc(t)}<button type="button" data-act="rmtag" data-i="${i}" aria-label="Entfernen">${icon('x')}</button></span>`).join('')}</div>
       <input class="inp" id="taginp" list="dl-tag" placeholder="Schlagwort eingeben + Enter" autocomplete="off" enterkeyhint="done">${dl('dl-tag', suggestions('tag', TAG_PRESETS).filter((t) => !f.tags.includes(t)))}</div>
-    ${a && a.retainMonths ? `<label class="toggle"><span class="tl">Dauerhaft behalten<small>Sonst ${a.retainMonths} Monate nach ${f.apptDate ? 'dem Termin' : 'dem Datum'} automatisch aussortiert</small></span><span class="sw"><input type="checkbox" data-f="keep" ${f.keep ? 'checked' : ''}><i></i></span></label>` : ''}
+    ${a && a.retainMonths ? tgl('keep', 'Dauerhaft behalten', `Sonst ${a.retainMonths} Monate nach ${f.apptDate ? 'dem Termin' : 'dem Datum'} automatisch aussortiert`, f.keep) : ''}
     ${custom}
     ${fld('Notiz', `<textarea class="inp" data-f="note" placeholder="Eigene Notizen …">${esc(f.note)}</textarea>`)}
-    ${a ? `<button type="button" class="btn sm" data-act="addField" data-a="${a.id}" style="margin-top:4px">${icon('plus')}Eigenes Feld für „${esc(a.name)}“</button>` : ''}
-  </div>
+    ${a && !a.virtual ? `<button type="button" class="btn sm" data-act="addField" data-a="${a.id}" style="margin-top:4px">${icon('plus')}Eigenes Feld für „${esc(a.name)}“</button>` : ''}
+  </details>
   ${F.id ? `<button class="btn danger block" data-act="delDoc" data-id="${F.id}">${icon('trash')}Dokument löschen</button>` : ''}`;
 }
+const ID_NAMES = { steuernummer: 'Steuernummer', steuerid: 'Steuer-ID', versichertennummer: 'Versichertennr.', rvnr: 'RV-Nummer', kennzeichen: 'Kennzeichen', aktenzeichen: 'Aktenzeichen', geschaeftszeichen: 'Geschäftszeichen', kassenzeichen: 'Kassenzeichen', kundennummer: 'Kundennr.', vertragsnummer: 'Vertragsnr.', versicherungsnummer: 'Versicherungsnr.', rechnungsnummer: 'Rechnungsnr.', mitgliedsnummer: 'Mitgliedsnr.', beitragsnummer: 'Beitragsnr.', personalnummer: 'Personalnr.', geschaeftsnummer: 'Geschäftsnr.', buchungsnummer: 'Buchungsnr.', sendungsnummer: 'Sendungsnr.', kindergeldnummer: 'Kindergeldnr.', zaehlernummer: 'Zählernr.', vorgangsnummer: 'Vorgangsnr.', bestellnummer: 'Bestellnr.', seriennummer: 'Seriennr.', artikelnummer: 'Artikelnr.', iban: 'IBAN', glaeubigerid: 'Gläubiger-ID', mandatsref: 'Mandatsreferenz' };
 function rerenderForm() {
   const box = $('#form'); if (!box) return;
+  const more = box.querySelector('details.more'); if (more) F.moreOpen = more.open;
   const ae = document.activeElement; const key = ae && ae.dataset ? ae.dataset.f || (ae.id === 'taginp' ? '#taginp' : null) : null;
   const selS = ae && 'selectionStart' in ae ? (() => { try { return [ae.selectionStart, ae.selectionEnd]; } catch { return null; } })() : null;
   box.innerHTML = formInner();
@@ -1782,31 +1950,37 @@ function mountForm() {
   box.addEventListener('keydown', (e) => { if (e.target.id === 'taginp' && (e.key === 'Enter' || e.key === ',')) { e.preventDefault(); addTag(e.target.value); } });
   box.addEventListener('focusout', (e) => { if (e.target.id === 'taginp' && e.target.value.trim()) { const v = e.target.value; setTimeout(() => addTag(v, false), 0); } });
   box.addEventListener('input', (e) => { if (e.target.id === 'taginp' && e.inputType === 'insertReplacementText') addTag(e.target.value); });
+  box.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('details.more')) F.moreOpen = e.target.open; }, true);
 }
 function addTag(v, keepFocus = true) {
   v = String(v || '').replace(/,/g, ' ').trim(); if (!v || !F) return;
   if (!F.f.tags.includes(v)) F.f.tags.push(v);
   saveDraftSoon(); rerenderForm(); const t = $('#taginp'); if (t) { t.value = ''; if (keepFocus) t.focus({ preventScroll: true }); }
 }
-const RERENDER = new Set(['areaId', 'subId', 'kind', 'mode', 'status', 'date', 'cEnd', 'cNotice', 'appealWatch', 'cActive', 'year']);
+const RERENDER = new Set(['areaId', 'subId', 'dtype', 'mode', 'status', 'date', 'received', 'served', 'periodFrom', 'periodTo', 'cEnd', 'cStart', 'cNotice', 'appealWatch', 'appealDue', 'law', 'noRbb', 'cActive', 'autoRenew', 'year', 'effective', 'validUntil', 'issued', 'delivery', 'due', 'apptDate', 'tax']);
 async function setField(name, val, commit, el) {
   const f = F.f;
   if (name === 'areaId' && val === '__new') { el.value = f.areaId; const r = await promptNewArea(); if (r) val = r; else return; }
   if (name === 'subId' && val === '__new') { el.value = f.subId; const r = await promptNewSub(f.areaId); if (r) val = r; else return; }
   if (name.startsWith('cf:')) f.custom[name.slice(3)] = val; else f[name] = val;
   F.touched.add(name); F.auto.delete(name); if (el) el.classList.remove('auto');
+  if (name === 'dtype') { f.kind = dtFam(val); }
   if (name === 'areaId') {
     const ar = areaById(val);
-    if (ar && !subOf(ar.area, f.subId)) { f.subId = ''; F.auto.delete('subId'); F.touched.delete('subId'); const t = F.pages.map((p) => p.ocr || '').join('\n'); const o = analyzeText(t); if (o.subByArea[val]) { f.subId = o.subByArea[val]; F.auto.add('subId'); } }
-    if (ar && ar.area.useYears && !f.year) { f.year = String(f.date ? f.date.slice(0, 4) : new Date().getFullYear()); F.auto.add('year'); }
+    if (ar && !subOf(ar.area, f.subId)) { f.subId = ''; F.auto.delete('subId'); F.touched.delete('subId'); const t = F.pages.map((p) => p.ocr || '').join('\n'); const o = analyzeText(t, { noTemplate: true }); if (o.subByArea[val]) { f.subId = o.subByArea[val]; F.auto.add('subId'); } }
+    if (ar && ar.area.useYears && !f.year) { f.year = String(f.periodFrom ? f.periodFrom.slice(0, 4) : f.date ? f.date.slice(0, 4) : new Date().getFullYear()); F.auto.add('year'); }
   }
   if (name === 'mode' && val !== 'none' && !(STATUS[val] || []).some((s) => s[0] === f.status)) f.status = STATUS[val][0][0];
-  if (name === 'date' && val && !F.touched.has('year') && !f.year) { f.year = val.slice(0, 4); F.auto.add('year'); }
+  if ((name === 'date' || name === 'periodFrom' || name === 'periodTo') && val && !F.touched.has('year')) {
+    const y = f.periodFrom && f.periodTo ? (() => { const a = fromIso(f.periodFrom), b = fromIso(f.periodTo); const split = new Date(b.getFullYear(), 0, 1); return a.getFullYear() === b.getFullYear() || (split - a) > (b - split) ? a.getFullYear() : b.getFullYear(); })() : (f.periodFrom || f.date || '').slice(0, 4);
+    if (y) { f.year = String(y); F.auto.add('year'); }
+  }
   if (name === 'status') {
     if (val === 'eingereicht' && !f.submitted) f.submitted = today();
     if (['bezahlt', 'erstattet', 'erhalten', 'erledigt', 'abgelehnt', 'teilweise'].includes(val) && !f.doneDate) f.doneDate = today();
   }
-  if (['areaId', 'subId', 'year', 'date'].includes(name) && (!f.title || F.auto.has('title')) && !F.touched.has('title')) { const t = suggestTitle(f); if (t) { f.title = t; F.auto.add('title'); } }
+  if (name === 'tax') F.touched.add('tax');
+  if (['areaId', 'subId', 'year', 'date', 'dtype', 'periodFrom', 'periodTo', 'sender'].includes(name) && (!f.title || F.auto.has('title')) && !F.touched.has('title')) { const t = suggestTitle(f); if (t) { f.title = t; F.auto.add('title'); if (name === 'sender') { const te = $('[data-f="title"]'); if (te) te.value = t; } } }
   if (name === 'title' && !val) F.touched.delete('title');
   saveDraftSoon();
   if (commit && (RERENDER.has(name))) rerenderForm();
@@ -1819,20 +1993,32 @@ async function promptNewArea(groupId) {
     { name: 'icon', label: 'Symbol', type: 'icon', value: 'folder' }] , ok: 'Anlegen' });
   if (!r || !r.name) return null;
   const g = groupById(r.group) || groups()[0];
-  const a = { id: sid(), name: r.name, icon: r.icon || 'folder', useYears: r.useYears, keywords: [], senders: [], fields: [], subs: [{ id: sid(), name: 'Allgemein', keywords: [], t: '' }] };
+  const a = { id: sid(), name: r.name, icon: r.icon || 'folder', useYears: r.useYears, own: true, keywords: [], senders: [], fields: [], subs: [{ id: sid(), name: 'Allgemein', keywords: [], t: '', own: true }] };
   g.areas.push(a); await saveStructure(); toast(`Bereich „${r.name}“ angelegt`); return a.id;
 }
 async function promptNewSub(aid) {
-  const ar = areaById(aid); if (!ar) { toast('Bitte zuerst einen Bereich wählen'); return null; }
+  const ar = areaById(aid); if (!ar || ar.area.virtual) { toast('Bitte zuerst einen Bereich wählen'); return null; }
   const r = await uiForm({ title: 'Neuer Unterpunkt', text: `in „${esc(ar.area.name)}“`, fields: [
     { name: 'name', label: 'Name', ph: 'z. B. Kfz-Steuer' },
-    { name: 'kw', label: 'Erkennungswörter (optional)', type: 'textarea', ph: 'mit Komma getrennt', hint: 'Kommen diese Wörter im Brief vor, schlägt die App diesen Unterpunkt vor.' }], ok: 'Anlegen' });
+    { name: 'kw', label: 'Erkennungswörter (optional)', type: 'textarea', ph: 'mit Komma getrennt', hint: 'Bleibt das Feld leer, übernimmt die App typische Wörter des ersten Dokuments als Startliste.' }], ok: 'Anlegen' });
   if (!r || !r.name) return null;
-  const s = { id: sid(), name: r.name, keywords: r.kw.split(',').map((x) => x.trim()).filter(Boolean), t: '' };
+  const s = { id: sid(), name: r.name, keywords: r.kw.split(',').map((x) => x.trim()).filter(Boolean), t: '', own: true };
   ar.area.subs.push(s); await saveStructure(); return s.id;
 }
+/* Verknüpfungsregeln (Abschnitt 6) auf das verknüpfte Dokument anwenden */
+async function applyLinkEffect(doc, l, ana) {
+  const d2 = S.docs.find((x) => x.id === l.id); if (!d2) return;
+  d2.links ||= []; if (!d2.links.includes(doc.id)) d2.links.push(doc.id);
+  if (l.rule === 'supersede') d2.superseded = doc.id;
+  if (l.rule === 'refund') { d2.status = 'erstattet'; d2.refunded = doc.amount ?? d2.amount; d2.doneDate = d2.doneDate || today(); }
+  if (l.rule === 'cancel') { if (doc.effective) d2.cEnd = doc.effective; d2.cancelled = true; d2.autoRenew = false; }
+  if (l.rule === 'price' && ana && ana.contract && ana.contract.cost != null) { d2.cCost = ana.contract.cost; d2.cInterval = ana.contract.interval || d2.cInterval; }
+  await saveDoc(d2);
+}
 async function saveForm() {
-  const f = F.f; const ar = areaById(f.areaId);
+  const f = F.f;
+  if (f.areaId && f.areaId.startsWith('v:')) { const r = await materializeArea(f.areaId, f.subId); f.areaId = r.areaId || ''; f.subId = r.subId || ''; }
+  const ar = areaById(f.areaId);
   if (!ar && !(await uiConfirm('Ohne Bereich speichern?', 'Das Dokument landet dann unter „Unsortiert“.', 'Trotzdem speichern'))) return;
   busy('Wird gespeichert …');
   try {
@@ -1849,30 +2035,24 @@ async function saveForm() {
       p.saved = true; p.docId = id; fileIds.push(p.fileId);
     }
     if (old) for (const fid of old.files || []) if (!fileIds.includes(fid)) { await DB.del('files', fid); dropThumb(fid); }
-    const useYears = ar ? ar.area.useYears : false;
-    const doc = {
-      ...(old || {}), id, created: old ? old.created : Date.now(),
-      areaId: ar ? f.areaId : null, subId: ar && subOf(ar.area, f.subId) ? f.subId : null,
-      year: useYears ? (parseInt(f.year, 10) || (f.date ? +f.date.slice(0, 4) : new Date().getFullYear())) : null,
-      title: String(f.title || '').trim() || suggestTitle(f) || (KIND[f.kind] || 'Dokument'), sender: String(f.sender || '').trim(), date: f.date || '', ref: String(f.ref || '').trim(),
-      kind: f.kind, mode: f.mode, amount: f.mode !== 'none' ? parseAmount(f.amount) : null, status: f.mode !== 'none' ? f.status || STATUS[f.mode][0][0] : '',
-      due: f.due || '', submitted: f.mode === 'refund' ? f.submitted : '', refunded: f.mode === 'refund' ? parseAmount(f.refunded) : null, doneDate: f.mode !== 'none' ? f.doneDate : '',
-      appealWatch: f.appealWatch !== false, appealDue: f.kind === 'bescheid' ? f.appealDue : '',
-      cStart: f.kind === 'vertrag' ? f.cStart : '', cEnd: f.kind === 'vertrag' ? f.cEnd : '', cNotice: f.kind === 'vertrag' ? f.cNotice : '',
-      cCost: f.kind === 'vertrag' ? parseAmount(f.cCost) : null, cInterval: f.cInterval || 'm', cActive: f.cActive !== false,
-      keep: !!f.keep, apptDate: f.apptDate || '', apptTime: f.apptDate ? f.apptTime || '' : '',
-      dueDone: f.mode === 'none' ? !!f.dueDone : false, dueNote: f.due ? f.dueNote || '' : '',
-      installments: (f.installments || []).filter((i) => i.date || i.amount).map((i) => ({ date: i.date || '', amount: parseAmount(i.amount), paid: !!i.paid, paidDate: i.paidDate || '' })).sort((a, b) => a.date.localeCompare(b.date)),
-      tax: !!f.tax, tags: [...f.tags], note: f.note, custom: Object.fromEntries(Object.entries(f.custom).filter(([, v]) => v !== '' && v != null)),
-      files: fileIds,
-      ocr: F.pages.map((p) => p.ocr || '').join('\n\n').trim(),
-      ocrState: !F.pages.length ? 'done' : F.pages.every((p) => p.ocr !== undefined) ? 'done' : S.settings.ocr === false ? 'off' : 'pending',
-    };
+    const doc = formToDoc(f, { ...(old || {}), id, created: old ? old.created : Date.now() });
+    doc.files = fileIds;
+    doc.ocr = F.pages.map((p) => p.ocr || '').join('\n\n').trim();
+    doc.ocrState = !F.pages.length ? 'done' : F.pages.every((p) => p.ocr !== undefined) ? 'done' : S.settings.ocr === false ? 'off' : 'pending';
+    if (F.ana && !old) { doc.hits = (F.ana.hits || []).slice(0, 14); doc.conf = { type: F.ana.typeConf, area: F.ana.areaConf }; doc.detected = F.ana.dtype; }
     if (doc.status === 'erstattet' && doc.refunded == null) doc.refunded = doc.amount;
     learn('title', doc.title); learn('sender', doc.sender); learn('ref', doc.ref); doc.tags.forEach((t) => learn('tag', t));
     for (const [k, v] of Object.entries(doc.custom)) learn('cf:' + k, v);
     await saveSugg(); await saveDoc(doc);
-    if (!old || old.areaId !== doc.areaId || old.subId !== doc.subId) learnPlacement(doc);
+    for (const l of F.linkSugg || []) if (doc.links.includes(l.id)) await applyLinkEffect(doc, l, F.ana);
+    const moved = !old || old.areaId !== doc.areaId || old.subId !== doc.subId;
+    if (moved) learnPlacement(doc);
+    if (!old || moved || old.dtype !== doc.dtype || old.title !== doc.title) learnTemplate(doc);
+    if (!old || old.dtype !== doc.dtype) learnType(doc, old ? old.dtype : F.ana && F.ana.dtype);
+    // Eigene Kategorien erhalten typische Wörter des ersten Dokuments als Startliste (Abschnitt 6)
+    const ar2 = areaById(doc.areaId); const sb = ar2 ? subOf(ar2.area, doc.subId) : null;
+    const tgt = sb && sb.own && !sb.keywords.length ? sb : ar2 && ar2.area.own && !ar2.area.keywords.length ? ar2.area : null;
+    if (tgt && doc.ocr) { const L = S.learn.w; const df = (w) => Object.values(L).reduce((n, m) => n + (m[w] ? 1 : 0), 0); tgt.keywords = tokens(doc.ocr).filter((w) => w.length >= 7).sort((a, b) => df(a) - df(b)).slice(0, 5); await saveStructure(); }
     S.settings.changes = (S.settings.changes || 0) + 1; await saveSettings();
     if (!F.id) await clearDraft();
     for (const p of F.pages) if (p.url) URL.revokeObjectURL(p.url);
@@ -1893,9 +2073,9 @@ function hayOf(d) {
   if (d._hay) return d._hay;
   const ar = areaById(d.areaId); const s = ar ? subOf(ar.area, d.subId) : null;
   return (d._hay = norm([d.title, d.sender, d.ref, d.note, (d.tags || []).join(' '), Object.values(d.custom || {}).join(' '), ar && ar.area.name, ar && ar.group.name, s && s.name,
-    KIND[d.kind], d.year, d.date && fmtDate(d.date), d.apptDate && 'termin ' + fmtDate(d.apptDate), d.amount != null && amtStr(d.amount), d.amount != null && eur(d.amount), statusLabel(d), d.ocr].filter(Boolean).join(' \n ')));
+    KIND[d.kind], dtLabel(docType(d)), (d.marks || []).map((k) => MARKS[k] ? MARKS[k].label : '').join(' '), d.year, d.date && fmtDate(d.date), d.apptDate && 'termin ' + fmtDate(d.apptDate), d.amount != null && amtStr(d.amount), d.amount != null && eur(d.amount), statusLabel(d), d.ocr].filter(Boolean).join(' \n ')));
 }
-const SFILTER = { all: ['Alle', () => true], open: ['Offen', isOpen], bescheid: ['Bescheide', (d) => d.kind === 'bescheid'], rechnung: ['Rechnungen', (d) => d.kind === 'rechnung'], vertrag: ['Verträge', (d) => d.kind === 'vertrag'], tax: ['Steuerrelevant', (d) => d.tax] };
+const SFILTER = { all: ['Alle', () => true], open: ['Offen', isOpen], review: ['Zu prüfen', (d) => d.kind === 'bescheid' && !d.reviewed && !d.appealFiled && !!appealOf(d) && appealOf(d) >= today()], bescheid: ['Bescheide', (d) => d.kind === 'bescheid'], rechnung: ['Rechnungen', (d) => d.kind === 'rechnung'], vertrag: ['Verträge', (d) => d.kind === 'vertrag'], tax: ['Steuerrelevant', (d) => d.tax] };
 let searchState = { q: '', f: 'all' };
 function viewSearch(q) {
   if (q.get('q') != null) searchState.q = q.get('q');
@@ -1943,38 +2123,29 @@ function viewOpen() {
   const open = S.docs.filter(isOpen).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
   const grp = [['pay', 'Noch zu zahlen'], ['refund', 'Erstattungen ausstehend'], ['credit', 'Erwartete Gutschriften']];
   const instDocs = open.filter((d) => instOpen(d).length);
-  return topbar('Offene Posten') + `<div class="section">${open.length ? grp.map(([m, l]) => {
+  const ls = S.docs.filter((d) => d.mode === 'pay' && d.status === 'lastschrift' && !d.superseded).sort((a, b) => (a.due || '').localeCompare(b.due || ''));
+  return topbar('Offene Posten') + `<div class="section">${ls.length ? `<div class="sec-h"><span>Wird abgebucht</span><span>${eur(sumBy(ls, (d) => d.amount))}</span></div>${docList(ls, { showArea: true })}` : ''}${open.length ? grp.map(([m, l]) => {
     const list = open.filter((d) => d.mode === m && mainOpen(d)); if (!list.length) return '';
     return `<div class="sec-h"><span>${l}</span><span>${eur(sumBy(list, (d) => d.amount))}</span></div>${docList(list, { showArea: true })}`;
   }).join('') + (instDocs.length ? `<div class="sec-h"><span>Offene Raten / Zahltermine</span><span>${eur(sumBy(instDocs.flatMap(instOpen), (i) => i.amount))}</span></div>${docList(instDocs, { showArea: true })}` : '') : `<div class="card"><div class="empty">${icon('check')}Alles erledigt – keine offenen Posten</div></div>`}</div>`;
 }
 function deadlines() {
-  const out = []; const t0 = today();
-  for (const d of S.docs) {
-    const push = (x) => out.push({ ...x, d, key: x.type + '|' + x.date + (x.i != null ? '|' + x.i : '') });
-    if (mainOpen(d) && d.due) push({ date: d.due, type: calType(d), amount: d.amount });
-    if ((!d.mode || d.mode === 'none') && d.due && !d.dueDone) push({ date: d.due, type: 'Frist' });
-    (d.installments || []).forEach((it, i) => { if (!it.paid && it.date) push({ date: it.date, type: 'Rate fällig', amount: it.amount, i }); });
-    if (d.apptDate && d.apptDate >= t0) push({ date: d.apptDate, time: d.apptTime, type: 'Termin' });
-    const ap = appealOf(d); if (ap && ap >= t0) push({ date: ap, type: 'Einspruch/Widerspruch bis' });
-    if (d.kind === 'vertrag' && d.cActive !== false) { const c = cancelBy(d); if (c && c >= t0) push({ date: c, type: 'Kündigen bis' }); }
-    const ar = areaById(d.areaId);
-    if (ar) for (const cf of ar.area.fields || []) if (cf.type === 'date') { const v = d.custom && d.custom[cf.name]; if (v && v >= t0) push({ date: v, type: cf.name }); }
-  }
+  const out = [];
+  for (const d of S.docs) for (const x of docDeadlines(d)) if (x.task !== false && x.date) out.push(x);
   for (const x of out) x.days = daysUntil(x.date);
   return out.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
 }
-const DL_ICON = (t) => (t === 'Termin' ? 'calendar' : t.startsWith('Kündigen') ? 'contract' : t.startsWith('Einspruch') ? 'landmark' : /Rate|Zahlung|Gutschrift/.test(t) ? 'euro' : 'clock');
+const DL_ICON = (t) => (t === 'Termin' ? 'calendar' : /Kündig|Widerruf|Zustimmung/.test(t) ? 'contract' : /Einspruch|Widerspruch|Einwendung/.test(t) ? 'landmark' : /Rate|Zahlung|Gutschrift|Abbuchung/.test(t) ? 'euro' : /Ausweis|Führerschein/.test(t) ? 'idcard' : 'clock');
 function viewDeadlines() {
   const all = deadlines();
   const blocks = [['Überfällig', all.filter((x) => x.days < 0)], ['Nächste 30 Tage', all.filter((x) => x.days >= 0 && x.days <= 30)], ['Später', all.filter((x) => x.days > 30)]];
-  const row = (x) => `<a class="row tap" href="#/d/${x.d.id}"><div class="ics" style="${x.days < 0 ? '--c-bg:var(--bad-bg);--c-fg:var(--bad)' : x.days <= 7 ? '--c-bg:var(--warn-bg);--c-fg:var(--warn)' : x.type === 'Termin' ? '--c-bg:var(--info-bg);--c-fg:var(--info)' : ''}">${icon(DL_ICON(x.type))}</div>
-    <div class="rt"><div class="rn">${esc(x.d.title || 'Ohne Titel')}</div><div class="rs">${esc(x.type)} · ${x.type === 'Termin' ? weekday(x.date).slice(0, 2) + ', ' : ''}${fmtDate(x.date)}${x.time ? ' ' + x.time + ' Uhr' : ''}${x.amount != null ? ' · ' + eur(x.amount) : ''}${x.d.cal && x.d.cal[x.key] ? ' · ✓ Kalender' : ''}</div></div>
-    <span class="pill ${x.days < 0 ? 'bad' : x.days <= 7 ? 'warn' : 'grey'}">${x.days < 0 ? -x.days + ' T. drüber' : x.days === 0 ? 'heute' : x.days === 1 ? 'morgen' : 'in ' + x.days + ' T.'}</span></a>`;
+  const row = (x) => { const amp = rxAmpel(x.days); return `<a class="row tap" href="#/d/${x.d.id}"><div class="ics" style="${x.days < 0 ? '--c-bg:var(--bad-bg);--c-fg:var(--bad)' : x.days <= 3 ? '--c-bg:var(--rose-bg);--c-fg:var(--rose)' : x.days <= 14 ? '--c-bg:var(--warn-bg);--c-fg:var(--warn)' : x.type === 'Termin' ? '--c-bg:var(--info-bg);--c-fg:var(--info)' : ''}">${icon(DL_ICON(x.type))}</div>
+    <div class="rt"><div class="rn">${esc(x.d.title || 'Ohne Titel')}</div><div class="rs">${esc(x.type)} · ${weekday(x.date).slice(0, 2)}, ${fmtDate(x.date)}${x.time ? ' ' + x.time + ' Uhr' : ''}${x.amount != null ? ' · ' + eur(x.amount) : ''}${x.d.cal && x.d.cal[x.key] ? ' · ✓ Kalender' : ''}</div></div>
+    <span class="pill ${amp.cls}">${x.type === 'Termin' && x.days >= 0 ? (x.days === 0 ? 'heute' : x.days === 1 ? 'morgen' : 'in ' + x.days + ' T.') : amp.label + ' · ' + (x.days < 0 ? -x.days + ' T.' : x.days === 0 ? 'heute' : x.days + ' T.')}</span></a>`; };
   return topbar('Fristen & Termine', { back: false, actions: all.some((x) => x.days >= 0) ? `<button class="iconbtn" data-act="calAll" aria-label="In Kalender">${icon('calendar')}</button>` : '' }) + `<div class="section">${all.length ? blocks.filter(([, l]) => l.length).map(([h, l]) => `<div class="sec-h"><span>${h}</span><span>${l.length}</span></div><div class="card">${l.map(row).join('')}</div>`).join('') :
     `<div class="card"><div class="empty">${icon('clock')}Keine anstehenden Fristen oder Termine</div></div>`}
     ${all.some((x) => x.days >= 0) ? `<button class="btn soft block" data-act="calAll" style="margin-top:6px">${icon('calendar')}Fristen in den Google Kalender übernehmen</button>` : ''}
-    <p class="small muted" style="margin-top:14px">Erfasst: Termine, Fälligkeiten offener Zahlungen, Raten und Erstattungen, allgemeine Fristen, berechnete Einspruchs-/Widerspruchsfristen, Kündigungsfristen und eigene Datumsfelder. Damit du auch bei geschlossener App erinnert wirst, übernimm die Einträge in deinen Kalender.</p></div>`;
+    <p class="small muted" style="margin-top:14px">Ampel: über 14 Tage offen · 4–14 Tage bald fällig · 0–3 Tage dringend · danach überfällig. Erfasst: Termine, Zahlungen, Raten, Abbuchungen, Einspruchs-/Widerspruchsfristen (bis der Bescheid geprüft ist), Kündigungs- und Sonderkündigungsfristen, Widerruf, Mieterhöhung, Nebenkosten-Einwendungen, Ausweise und eigene Datumsfelder. Feiertage: ${esc(LAENDER[S.settings.land || ''])}. Damit du auch bei geschlossener App erinnert wirst, übernimm die Einträge in deinen Kalender.</p></div>`;
 }
 function utcStamp(date, time, addMin = 0) { const [y, mo, d] = date.split('-').map(Number); const [h, mi] = (time || '00:00').split(':').map(Number); return new Date(y, mo - 1, d, h, mi + addMin).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, ''); }
 const calDetails = (x) => [x.d.sender, x.d.ref, x.amount != null ? eur(x.amount) : x.d.amount != null ? eur(x.d.amount) : '', 'Aus der Sammelmappe'].filter(Boolean).join(' · ');
@@ -2016,7 +2187,7 @@ function viewContracts() {
   const act = all.filter((d) => d.cActive !== false).sort((a, b) => (cancelBy(a) || '9999').localeCompare(cancelBy(b) || '9999'));
   const ended = all.filter((d) => d.cActive === false);
   const total = sumBy(act, monthlyCost);
-  const row = (d) => { const cb = cancelBy(d); const mc = monthlyCost(d); return `<a class="row tap" href="#/d/${d.id}"><div class="ics">${icon('contract')}</div><div class="rt"><div class="rn">${esc(d.title)}</div><div class="rs">${esc(d.sender || '')}${cb ? ' · kündigen bis ' + fmtDate(cb) : d.cNotice === '0' ? ' · jederzeit kündbar' : ''}</div></div>${mc != null ? `<span class="amt">${eur(mc)}/M.</span>` : ''}</a>`; };
+  const row = (d) => { const cb = cancelBy(d); const mc = monthlyCost(d); return `<a class="row tap" href="#/d/${d.id}"><div class="ics">${icon('contract')}</div><div class="rt"><div class="rn">${esc(d.title)}</div><div class="rs">${esc(d.sender || '')}${d.cancelled ? ' · gekündigt' + (d.cEnd ? ' zum ' + fmtDate(d.cEnd) : '') : cb ? ' · kündigen bis ' + fmtDate(cb) : d.cNotice === '0' ? ' · jederzeit kündbar' : ''}</div></div>${mc != null ? `<span class="amt">${eur(mc)}/M.</span>` : ''}</a>`; };
   return topbar('Verträge') + `<div class="section">
     <div class="card pad"><div class="stats"><div class="stat"><b>${act.length}</b><span>laufend</span></div><div class="stat"><b>${eur(total)}</b><span>pro Monat</span></div><div class="stat"><b>${eur(total * 12)}</b><span>pro Jahr</span></div></div></div>
     <div class="sec-h"><span>Laufende Verträge</span></div>${act.length ? `<div class="card">${act.map(row).join('')}</div>` : `<div class="card"><div class="empty">${icon('contract')}Noch keine Verträge. Beim Erfassen „Vertrag“ wählen.</div></div>`}
@@ -2049,13 +2220,13 @@ function buildReport(year, scope) {
     const rows = []; for (const g of groups()) for (const a of g.areas) { const l = docs.filter((d) => d.areaId === a.id); if (!l.length) continue; const ms = moneyStats(l); rows.push(tr([esc(a.name), R(l.length), R(eur(ms.payTotal) || '–'), R(eur(ms.refGot + ms.crGot) || '–'), R(l.filter(isOpen).length || '–')])); }
     if (rows.length) h += `<h4>Nach Bereichen</h4><table class="rt"><thead><tr><th>Bereich</th><th class="r">Dok.</th><th class="r">Gezahlt</th><th class="r">Erhalten</th><th class="r">Offen</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
   }
-  const besch = docs.filter((d) => d.kind === 'bescheid');
+  const besch = docs.filter((d) => d.kind === 'bescheid' && !d.superseded);
   const sub = (t) => `<br><span class="small muted">${t}</span>`;
   if (besch.length) h += `<h4>Bescheide</h4><table class="rt"><thead><tr><th>Bescheid</th><th class="r">Betrag</th></tr></thead><tbody>${besch.map((d) => tr([`${esc(d.title)}${sub([fmtDate(d.date), esc(d.sender || areaName(d))].filter(Boolean).join(' · '))}`, R((d.amount != null ? (d.mode === 'credit' ? '+' : d.mode === 'pay' ? '−' : '') + eur(d.amount) : '–') + (statusLabel(d) ? sub(statusLabel(d)) : ''))])).join('')}</tbody></table>`;
   const ref = docs.filter((d) => d.mode === 'refund');
   if (ref.length) h += `<h4>Erstattungen</h4><table class="rt"><thead><tr><th>Beleg</th><th class="r">Betrag</th><th class="r">Erstattet</th></tr></thead><tbody>${ref.map((d) => tr([esc(d.title) + sub(statusLabel(d) + (d.submitted ? ' · eingereicht ' + fmtDate(d.submitted) : '')), R(eur(d.amount) || '–'), R(eur(d.status === 'erstattet' ? (d.refunded ?? d.amount) : d.refunded) || '–')])).join('')}</tbody>
     <tfoot>${tr(['Summe', R(eur(m.refTotal)), R(eur(m.refGot))])}</tfoot></table>`;
-  const pay = docs.filter((d) => d.mode === 'pay');
+  const pay = docs.filter((d) => d.mode === 'pay' && !d.superseded);
   if (pay.length) h += `<h4>Zahlungen</h4><table class="rt"><thead><tr><th>Posten</th><th class="r">Betrag</th></tr></thead><tbody>${pay.map((d) => tr([esc(d.title) + sub([fmtDate(d.date), areaName(d)].filter(Boolean).join(' · ')), R((eur(d.amount) || '–') + sub(statusLabel(d)))])).join('')}</tbody><tfoot>${tr(['Summe', R(eur(m.payTotal))])}</tfoot></table>`;
   const fs = fuelStats(docs);
   if (fs) h += `<h4>Tanken ${year}</h4><table class="rt"><tbody>${[['Tankvorgänge', fs.n], ['Liter gesamt', num1(fs.liters, 2) + ' l'], ['Kosten gesamt', eur(fs.cost)], ['Ø Preis pro Liter', fs.ppl ? num1(fs.ppl, 3) + ' €' : '–'], ['Gefahrene Kilometer', fs.dist ? Math.round(fs.dist).toLocaleString('de-DE') + ' km' : '–'], ['Ø Verbrauch', fs.cons ? num1(fs.cons, 1) + ' l/100 km' : '–']].map(([k, v]) => tr([k, R(v)])).join('')}</tbody></table>${fs.cons ? '' : '<p class="rnote">Für den Verbrauch bei den Tankbelegen den Kilometerstand eintragen (mindestens zwei Belege, jeweils vollgetankt).</p>'}`;
@@ -2064,7 +2235,14 @@ function buildReport(year, scope) {
   const appts = S.docs.filter((d) => sc.test(d) && d.apptDate && d.apptDate.startsWith(String(year))).sort((a, b) => (a.apptDate + a.apptTime).localeCompare(b.apptDate + b.apptTime));
   if (appts.length) h += `<h4>Termine ${year}</h4><table class="rt"><tbody>${appts.map((d) => tr([fmtDate(d.apptDate) + (d.apptTime ? sub(d.apptTime + ' Uhr') : ''), esc(d.title) + sub(areaName(d))])).join('')}</tbody></table>`;
   const tax = docs.filter((d) => d.tax);
-  if (tax.length) h += `<h4>Für die Steuererklärung ${year}</h4><table class="rt"><thead><tr><th>Beleg</th><th class="r">Betrag</th></tr></thead><tbody>${tax.map((d) => tr([esc(d.title) + sub([fmtDate(d.date), areaName(d)].filter(Boolean).join(' · ')), R(eur(d.amount) || '–')])).join('')}</tbody><tfoot>${tr(['Summe', R(eur(sumBy(tax, (d) => d.amount)))])}</tfoot></table>`;
+  if (tax.length) {
+    const cats = [...Object.entries(MARKS).filter(([, m]) => m.tax).map(([k, m]) => [k, m.label.replace(/^Steuer: /, '')]), ['', 'Sonstige steuerrelevante Belege']];
+    const used = new Set();
+    const groupsT = cats.map(([k, l]) => { const list = tax.filter((d) => !used.has(d.id) && (k ? (d.marks || []).includes(k) : true)); list.forEach((d) => used.add(d.id)); return [l, list]; }).filter(([, l]) => l.length);
+    h += `<h4>Für die Steuererklärung ${year}</h4><table class="rt"><thead><tr><th>Beleg</th><th class="r">Betrag</th></tr></thead><tbody>${groupsT.map(([l, list]) => `<tr class="grp"><td colspan="2">${esc(l)}</td></tr>` + list.map((d) => tr([esc(d.title) + sub([fmtDate(d.date), areaName(d), (d.marks || []).includes('handwerker') && /\bbar\b|barzahlung/i.test(d.ocr || '') ? '⚠ Barzahlung – § 35a Abs. 5 EStG' : ''].filter(Boolean).join(' · ')), R(eur(d.amount) || '–')])).join('')).join('')}</tbody><tfoot>${tr(['Summe', R(eur(sumBy(tax, (d) => d.amount)))])}</tfoot></table>`;
+  }
+  const zz = docs.filter((d) => (d.marks || []).includes('zuzahlung'));
+  if (zz.length) h += `<h4>Zuzahlungen ${year}</h4><table class="rt"><tbody>${zz.map((d) => tr([esc(d.title) + sub(fmtDate(d.date)), R(eur(d.amount) || '–')])).join('')}</tbody><tfoot>${tr(['Summe', R(eur(sumBy(zz, (d) => d.amount)))])}</tfoot></table><p class="rnote">Belastungsgrenze: 2 % der jährlichen Bruttoeinnahmen zum Lebensunterhalt, bei chronischer Erkrankung 1 % (§ 62 SGB V). Darüber kann bei der Krankenkasse eine Befreiung beantragt werden.</p>`;
   if (contracts.length) {
     const rows = contracts.map((d) => { const mc = monthlyCost(d); const mo = monthsIn(d); return { d, mc, mo, y: d.cInterval === 'once' ? (d.cStart && d.cStart.startsWith(String(year)) ? d.cCost : 0) : mc != null ? mc * mo : null }; });
     h += `<h4>Verträge im Jahr ${year}</h4><table class="rt"><thead><tr><th>Vertrag</th><th class="r">pro Monat</th><th class="r">im Jahr (ca.)</th></tr></thead><tbody>${rows.map((x) => tr([esc(x.d.title) + sub([x.d.cActive === false ? 'beendet' : '', cancelBy(x.d) ? 'kündigen bis ' + fmtDate(cancelBy(x.d)) : ''].filter(Boolean).join(' · ')), R(x.mc != null ? eur(x.mc) : '–'), R(x.y != null ? eur(x.y) : '–')])).join('')}</tbody><tfoot>${tr(['Summe', R(eur(sumBy(rows.filter((x) => x.d.cActive !== false), (x) => x.mc))), R(eur(sumBy(rows, (x) => x.y)))])}</tfoot></table>`;
@@ -2134,10 +2312,15 @@ function viewSettings() {
     <a class="row tap" href="#/reports"><div class="ics">${icon('chart')}</div><div class="rt"><div class="rn">Jahresübersichten</div><div class="rs">Berechnet und archiviert</div></div>${icon('chevR', 'chev')}</a>
     <a class="row tap" href="#/vertraege"><div class="ics">${icon('contract')}</div><div class="rt"><div class="rn">Verträge</div><div class="rs">Kosten und Kündigungsfristen</div></div>${icon('chevR', 'chev')}</a>
     <a class="row tap" href="#/open"><div class="ics">${icon('euro')}</div><div class="rt"><div class="rn">Offene Posten</div><div class="rs">Zahlungen, Erstattungen, Gutschriften</div></div>${icon('chevR', 'chev')}</a>
+    <a class="row tap" href="#/aufraeumen"><div class="ics">${icon('archive')}</div><div class="rt"><div class="rn">Aufräumen</div><div class="rs">Löschvorschläge nach Aufbewahrungsfristen${cleanupList().length ? ' · ' + cleanupList().length : ''}</div></div>${icon('chevR', 'chev')}</a>
     <a class="row tap" href="#/trash"><div class="ics">${icon('trash')}</div><div class="rt"><div class="rn">Papierkorb</div><div class="rs">${S.trash.length ? S.trash.length + ' Dokument' + (S.trash.length === 1 ? '' : 'e') + ' · ' : ''}${TRASH_DAYS} Tage wiederherstellbar</div></div>${icon('chevR', 'chev')}</a>
   </div>
-  <div class="sec-h"><span>Texterkennung</span></div>
+  <div class="sec-h"><span>Fristen</span></div>
+  <div class="card pad">${fld('Bundesland (für Feiertage bei Fristen)', `<select class="inp" id="setLand">${Object.entries(LAENDER).map(([k, l]) => `<option value="${k}" ${(S.settings.land || '') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
+    <div class="small muted">Fällt ein Fristende auf Wochenende oder Feiertag, gilt der nächste Werktag (§ 193 BGB). Kündigungsstichtage werden auf den Werktag davor gelegt.</div></div>
+  <div class="sec-h"><span>Texterkennung & Kamera</span></div>
   <div class="card pad">
+    <label class="toggle"><span class="tl">Dokument automatisch zuschneiden<small>Blatt im Foto erkennen, entzerren und nur das Dokument ablegen. Sonst wird auf den weißen Rahmen zugeschnitten.</small></span><span class="sw"><input type="checkbox" id="setCrop" ${S.settings.autoCrop !== false ? 'checked' : ''}><i></i></span></label>
     <label class="toggle"><span class="tl">Text automatisch erkennen<small>Für Suche und automatisches Ausfüllen. Läuft komplett auf dem Handy.</small></span><span class="sw"><input type="checkbox" id="setOcr" ${S.settings.ocr !== false ? 'checked' : ''}><i></i></span></label>
     <button class="btn sm" data-act="prepOcr">${icon('download')}Für Offline-Nutzung vorbereiten</button> <span class="small muted" id="ocrprep">${S.settings.vendorCached ? 'bereit' : ''}</span>
   </div>
@@ -2151,6 +2334,8 @@ function viewSettings() {
 async function mountSettings() {
   $('#setOcr').onchange = (e) => { S.settings.ocr = e.target.checked; saveSettings(); toast(e.target.checked ? 'Texterkennung an' : 'Texterkennung aus'); if (e.target.checked) resumePendingOcr(); };
   $('#setBackupDays').onchange = (e) => { S.settings.backupDays = +e.target.value; saveSettings(); };
+  $('#setLand').onchange = (e) => { S.settings.land = e.target.value; setLand(e.target.value); saveSettings(); toast('Feiertage: ' + LAENDER[e.target.value]); };
+  $('#setCrop').onchange = (e) => { S.settings.autoCrop = e.target.checked; saveSettings(); };
   const el = $('#storinfo');
   try {
     const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
@@ -2170,6 +2355,12 @@ async function prepOffline(silent) {
     S.settings.vendorCached = true; saveSettings();
     if (el) el.textContent = 'bereit'; if (!silent) toast('Texterkennung offline bereit');
   } catch (e) { if (el) el.textContent = 'fehlgeschlagen'; if (!silent) toast('Laden fehlgeschlagen – Internetverbindung prüfen'); }
+}
+function viewCleanup() {
+  const list = cleanupList().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  return topbar('Aufräumen') + `<div class="section"><p class="small muted">Löschvorschläge nach den Aufbewahrungsregeln (Pflicht bzw. Empfehlung). Die App löscht nichts selbst – du entscheidest. Gelöschtes bleibt ${TRASH_DAYS} Tage im Papierkorb.</p>
+    ${list.length ? `<div class="card">${list.map((d) => { const r = retentionAdvice(d); return `<div class="row"><div class="rt"><a href="#/d/${d.id}" class="rn" style="display:block">${esc(d.title)}</a><div class="rs">${esc(r.label)} · bis ${fmtDate(r.until)} (${esc(r.basis)})</div></div>
+      <button class="iconbtn ghost" data-act="cleanKeep" data-id="${d.id}" aria-label="Behalten">${icon('star')}</button><button class="iconbtn ghost" data-act="cleanDel" data-id="${d.id}" aria-label="Löschen">${icon('trash')}</button></div>`; }).join('')}</div>` : `<div class="card"><div class="empty">${icon('check')}Nichts aufzuräumen</div></div>`}</div>`;
 }
 function viewTrash() {
   const list = [...S.trash].sort((a, b) => b.trashed - a.trashed);
@@ -2342,7 +2533,7 @@ async function openCamera() {
   const target = pickTarget, ctx = captureCtx;
   if (isPreview || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('#inCam').click(); return; }
   const v = document.createElement('div'); v.className = 'cam';
-  v.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div><div class="flash"></div>
+  v.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div><svg class="camq"><polygon></polygon></svg><div class="flash"></div>
     <div class="cam-top"><button class="cbtn" data-c="x" aria-label="Schließen">${icon('x')}</button><span class="small" data-c="cnt"></span><button class="cbtn" data-c="torch" aria-label="Licht">${icon('zap')}</button></div>
     <div class="hint">Brief im Rahmen ausrichten · mehrere Seiten nacheinander</div>
     <div class="cam-bot"><button class="shots" data-c="shots" style="visibility:hidden" aria-label="Aufnahmen"><img alt=""><b>0</b></button><button class="shutter" data-c="snap" aria-label="Aufnehmen"></button><button class="done" data-c="done" style="visibility:hidden">Fertig</button></div>`;
@@ -2375,8 +2566,32 @@ async function openCamera() {
     if (n) { const u = URL.createObjectURL(shots[n - 1]); urls.push(u); $('[data-c="shots"] img', v).src = u; $('[data-c="shots"] b', v).textContent = n; }
   };
   const grabFrame = () => { const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0); return canvasBlob(c, 'image/jpeg', 0.92); };
+  // weißer Rahmen in Videokoordinaten (object-fit: cover) und im Foto (ggf. größerer Bildausschnitt)
+  const frameRect = () => { const fr = $('.frame', v).getBoundingClientRect(); const vw = video.videoWidth, vh = video.videoHeight; const W = v.clientWidth, H = v.clientHeight; const sc = Math.max(W / vw, H / vh); const ox = (W - vw * sc) / 2, oy = (H - vh * sc) / 2; return { x: (fr.left - ox) / sc / vw, y: (fr.top - oy) / sc / vh, w: fr.width / sc / vw, h: fr.height / sc / vh, av: vw / vh }; };
+  const toPhoto = (f, PW, PH) => {
+    const ap = PW / PH; let r;
+    if (Math.abs(ap - f.av) / f.av < 0.03) r = { x: f.x, y: f.y, w: f.w, h: f.h };
+    else if (ap > f.av) { const vis = PH * f.av / PW; r = { x: (1 - vis) / 2 + f.x * vis, y: f.y, w: f.w * vis, h: f.h }; }
+    else { const vis = PW / f.av / PH; r = { x: f.x, y: (1 - vis) / 2 + f.y * vis, w: f.w, h: f.h * vis }; }
+    const x = Math.max(0, r.x), y = Math.max(0, r.y); return { x, y, w: Math.min(1 - x, r.w), h: Math.min(1 - y, r.h) };
+  };
+  const svg = $('.camq', v), poly = $('.camq polygon', v), hintEl = $('.hint', v); let seen = 0;
+  const live = () => {
+    if (closed) return;
+    try {
+      if (video.videoWidth && S.settings.autoCrop !== false) {
+        const q = scanLive(video); const W = v.clientWidth, H = v.clientHeight; svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+        if (q) { seen++; const vw = video.videoWidth, vh = video.videoHeight; const sc = Math.max(W / vw, H / vh); const ox = (W - vw * sc) / 2, oy = (H - vh * sc) / 2; poly.setAttribute('points', q.map(([a, b]) => `${(ox + a * vw * sc).toFixed(1)},${(oy + b * vh * sc).toFixed(1)}`).join(' ')); } else seen = 0;
+        const on = seen >= 2; svg.classList.toggle('on', on); v.classList.toggle('found', on);
+        hintEl.textContent = on ? 'Dokument erkannt – wird automatisch zugeschnitten' : 'Brief im Rahmen ausrichten · mehrere Seiten nacheinander';
+      }
+    } catch (e) { console.warn(e); }
+    setTimeout(live, 450);
+  };
+  setTimeout(live, 600);
   const snap = async () => {
     if (busySnap || !video.videoWidth) return; busySnap = true;
+    const fr = frameRect(); let dims = [video.videoWidth, video.videoHeight];
     const fl = $('.flash', v); fl.style.opacity = '.75'; setTimeout(() => { fl.style.opacity = '0'; }, 110);
     let blob = null;
     if (ic) {
@@ -2384,16 +2599,18 @@ async function openCamera() {
       if (blob) { // Ausrichtung an die Vorschau anpassen
         try {
           const bmp = await createImageBitmap(blob);
+          dims = [bmp.width, bmp.height];
           if ((video.videoHeight > video.videoWidth) !== (bmp.height > bmp.width)) {
             const c = document.createElement('canvas'); c.width = bmp.height; c.height = bmp.width; const x = c.getContext('2d');
             x.translate(c.width / 2, c.height / 2); x.rotate(Math.PI / 2); x.drawImage(bmp, -bmp.width / 2, -bmp.height / 2); blob = await canvasBlob(c, 'image/jpeg', 0.92);
+            dims = [bmp.height, bmp.width];
           }
           if (bmp.close) bmp.close();
         } catch { blob = null; }
       }
     }
-    if (!blob) blob = await grabFrame();
-    if (blob) { shots.push(new File([blob], `Seite-${shots.length + 1}.jpg`, { type: 'image/jpeg' })); upd(); }
+    if (!blob) { blob = await grabFrame(); dims = [video.videoWidth, video.videoHeight]; }
+    if (blob) { const file = new File([blob], `Seite-${shots.length + 1}.jpg`, { type: 'image/jpeg' }); file._frame = toPhoto(fr, dims[0], dims[1]); shots.push(file); upd(); }
     busySnap = false;
   };
   v.addEventListener('click', async (e) => {
@@ -2459,7 +2676,7 @@ const ACT = {
   pickCand: (el) => {
     const c = (F.cands || [])[+el.dataset.i]; if (!c) return; const f = F.f;
     f.areaId = c.areaId; f.subId = c.subId || ''; F.touched.add('areaId'); F.touched.add('subId'); F.auto.delete('areaId'); F.auto.delete('subId');
-    const ar = areaById(c.areaId); if (ar && ar.area.useYears && !f.year) f.year = String(f.date ? f.date.slice(0, 4) : new Date().getFullYear());
+    const ar = areaById(c.areaId); if (ar && ar.area.useYears && !f.year) f.year = String(f.periodFrom ? f.periodFrom.slice(0, 4) : f.date ? f.date.slice(0, 4) : new Date().getFullYear());
     if (!F.touched.has('title') && (!f.title || F.auto.has('title'))) { const t = suggestTitle(f); if (t) { f.title = t; F.auto.add('title'); } }
     saveDraftSoon(); rerenderForm();
   },
@@ -2492,8 +2709,21 @@ const ACT = {
     d.status = v; if (v === 'eingereicht') d.submitted = d.submitted || today(); else d.doneDate = today();
     await saveDoc(d); toast('Status: ' + statusLabel(d)); render();
   },
-  cal: (el) => { const d = S.docs.find((x) => x.id === el.dataset.id); if (!d) return; openCal({ d, type: el.dataset.type, date: el.dataset.date, time: el.dataset.time || '', key: el.dataset.key }).then(() => { el.innerHTML = icon('check') + 'Im Kalender'; }); },
+  cal: (el) => { const d = S.docs.find((x) => x.id === el.dataset.id); if (!d) return; openCal({ d, type: el.dataset.type, date: el.dataset.date, time: el.dataset.time || '', key: el.dataset.key }).then(() => { el.innerHTML = el.classList.contains('cal1') ? icon('check') : icon('check') + 'Im Kalender'; }); },
   calAll: () => openCalSheet(),
+  togMark: (el) => { const m = el.dataset.m; const l = F.f.marks; const i = l.indexOf(m); if (i >= 0) l.splice(i, 1); else l.push(m); F.touched.add('marks'); F.auto.delete('marks'); if (!F.touched.has('tax')) F.f.tax = marksTax(l); saveDraftSoon(); rerenderForm(); },
+  togLink: (el) => { const id = el.dataset.id; const l = F.f.links; const i = l.indexOf(id); if (i >= 0) l.splice(i, 1); else l.push(id); F.touched.add('links'); saveDraftSoon(); rerenderForm(); },
+  reviewDoc: async (el) => { const d = S.docs.find((x) => x.id === el.dataset.id); if (!d) return; d.reviewed = true; d.reviewedDate = today(); await saveDoc(d); toast('Als geprüft markiert'); render(); },
+  appealFiled: async (el) => { const d = S.docs.find((x) => x.id === el.dataset.id); if (!d) return; d.appealFiled = true; d.appealFiledDate = today(); if (d.mode && d.mode !== 'none' && STATUS[d.mode].some((x) => x[0] === 'widerspruch')) d.status = 'widerspruch'; await saveDoc(d); toast('Einspruch/Widerspruch vermerkt – Entscheidung später verknüpfen'); render(); },
+  reviewReset: async (el) => { const d = S.docs.find((x) => x.id === el.dataset.id); if (!d) return; d.reviewed = false; d.appealFiled = false; await saveDoc(d); render(); },
+  cleanDel: async (el) => { const d = S.docs.find((x) => x.id === el.dataset.id); if (!d) return; if (!(await uiConfirm('Dokument löschen?', `„${esc(d.title)}“ kommt in den Papierkorb (${TRASH_DAYS} Tage wiederherstellbar).`, 'Löschen', true))) return; await trashDoc(d); toast('In den Papierkorb verschoben', { label: 'Rückgängig', fn: async () => { await restoreDoc(d.id); render(); } }); if (location.hash.startsWith('#/d/')) goBack('#/aufraeumen'); else render(); },
+  cleanKeep: async (el) => { const d = S.docs.find((x) => x.id === el.dataset.id); if (!d) return; d.keep = true; await saveDoc(d); toast('Wird dauerhaft behalten'); render(); },
+  pcrop: async (el) => {
+    const p = F.pages.find((x) => x.key === el.dataset.k); if (!p) return;
+    const r = await openCropper(p.src || p.blob, p.quad || null); if (!r) return;
+    if (r.full) { p.quad = null; p.rect = null; p.crop = ''; } else { p.quad = r.quad; p.rect = null; p.crop = 'manual'; }
+    await reprocess(p);
+  },
   reocr: async (el) => {
     const d = S.docs.find((x) => x.id === el.dataset.id); if (!d) return;
     if (S.settings.ocr === false) { toast('Texterkennung ist in „Mehr“ ausgeschaltet'); return; }
@@ -2611,7 +2841,7 @@ function routeCtx() {
 async function reprocess(p) {
   if (!isImg(p.type)) return;
   busy('Wird bearbeitet …');
-  try { const r = await processImage(p.src || p.blob, p.rot, p.enh); if (p.url) URL.revokeObjectURL(p.url); Object.assign(p, { blob: r.blob, thumb: r.thumb, url: null, dirty: true }); queuePageOcr(p); }
+  try { const r = await processImage(p.src || p.blob, p.rot, p.enh, p.quad ? { quad: p.quad } : p.rect ? { rect: p.rect } : null); if (p.url) URL.revokeObjectURL(p.url); Object.assign(p, { blob: r.blob, thumb: r.thumb, url: null, dirty: true }); queuePageOcr(p); }
   finally { busy(null); }
   saveDraftSoon(); rerenderForm();
 }
@@ -2665,6 +2895,7 @@ async function boot() {
   S.sugg = (await DB.get('kv', 'sugg')) || {};
   S.settings = (await DB.get('kv', 'settings')) || {};
   S.learn = (await DB.get('kv', 'learn')) || { s: {}, w: {}, n: {} };
+  setLand(S.settings.land || '');
   const allDocs = await DB.all('docs');
   S.docs = allDocs.filter((d) => !d.trashed); S.trash = allDocs.filter((d) => d.trashed);
   applyTheme();

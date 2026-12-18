@@ -1,6 +1,6 @@
 /* Sammelmappe – persönliche Dokumentenablage (läuft vollständig auf dem Gerät) */
 'use strict';
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 /* =========================================================================
    Hilfsfunktionen
@@ -104,7 +104,7 @@ const PRESET = [
       ] },
     { key: 'income-beamter', rk: 'lohn', name: 'Besoldung & Dienstherr', icon: 'briefcase', kw: 'bezügemitteilung, besoldung, bezüge, dienstherr, personalnummer, erfahrungsstufe, beamter, beamtin, ernennung, besoldungsgruppe, dienstbezüge',
       senders: 'Bezügestelle, Personalstelle, Dienststelle', subs: [
-        ['Bezügemitteilungen', 'bezügemitteilung, mitteilung über die bezüge, abrechnung der bezüge, gehaltsmitteilung', 'Bezügemitteilung', true],
+        ['Bezüge- & Lohnabrechnungen', 'bezügemitteilung, mitteilung über die bezüge, abrechnung der bezüge, gehaltsmitteilung, entgeltbescheinigung, lohnabrechnung, gehaltsabrechnung, entgeltabrechnung, verdienstabrechnung, abrechnung der brutto, gesamtbrutto, auszahlungsbetrag', 'Bezügemitteilung', true],
         ['Lohnsteuerbescheinigung', 'lohnsteuerbescheinigung, ausdruck der elektronischen lohnsteuerbescheinigung', 'Lohnsteuerbescheinigung'],
         ['Besoldungsfestsetzung & Stufen', 'erfahrungsstufe, stufenaufstieg, festsetzung, grundgehalt, besoldungsgruppe', 'Festsetzung Besoldung'],
         ['Zulagen & Familienzuschlag', 'familienzuschlag, zulage, kindergeld, familienkasse', 'Familienzuschlag'],
@@ -255,7 +255,7 @@ function buildArea(a) {
     keywords: splitList(a.kw), senders: splitList(a.senders), fields: clone(a.fields || []), subs: a.subs.map(buildSub) };
 }
 function seedStructure() {
-  return { v: 4, groups: PRESET.map((g) => ({ id: sid(), name: g.name, color: g.color, icon: g.icon, areas: g.areas.map(buildArea) })) };
+  return { v: 5, groups: PRESET.map((g) => ({ id: sid(), name: g.name, color: g.color, icon: g.icon, areas: g.areas.map(buildArea) })) };
 }
 
 /* =========================================================================
@@ -271,7 +271,7 @@ const PROFILES = {
 const INCOME_AREAS = {
   angestellt: { key: 'income-angestellt', rk: 'lohn', name: 'Gehalt & Arbeitgeber', icon: 'briefcase', kw: 'gehaltsabrechnung, entgeltabrechnung, lohnabrechnung, verdienstabrechnung, arbeitgeber, arbeitsvertrag, personalabteilung, sozialversicherung, bruttoentgelt, lohnsteuerbescheinigung',
     senders: 'Arbeitgeber, Personalabteilung', subs: [
-      ['Gehaltsabrechnungen', 'gehaltsabrechnung, entgeltabrechnung, lohnabrechnung, verdienstabrechnung, abrechnung der brutto', 'Gehaltsabrechnung', true],
+      ['Gehaltsabrechnungen', 'gehaltsabrechnung, entgeltabrechnung, lohnabrechnung, verdienstabrechnung, abrechnung der brutto, entgeltbescheinigung, gesamtbrutto, auszahlungsbetrag', 'Gehaltsabrechnung', true],
       ['Lohnsteuerbescheinigung', 'lohnsteuerbescheinigung, ausdruck der elektronischen lohnsteuerbescheinigung', 'Lohnsteuerbescheinigung'],
       ['Arbeitsvertrag & Änderungen', 'arbeitsvertrag, änderungsvertrag, zusatzvereinbarung, gehaltserhöhung, befristung', 'Arbeitsvertrag'],
       ['Sozialversicherung', 'meldebescheinigung zur sozialversicherung, sozialversicherungsausweis, sozialversicherungsnummer', 'Meldebescheinigung Sozialversicherung'],
@@ -389,6 +389,14 @@ async function migrateStructure() {
   if ((st.v || 1) < 4) { // v2.0: Zuordnung zu den Bereichen des Regelwerks
     for (const g of st.groups) for (const a of g.areas) if (!a.rk && RK_OF_NAME[a.name] && !st.groups.some((g2) => g2.areas.some((x) => x.rk === RK_OF_NAME[a.name]))) a.rk = RK_OF_NAME[a.name];
     st.v = 4; changed = true;
+  }
+  if ((st.v || 1) < 5) { // v2.1: Lohn-/Entgeltbescheinigungen
+    const add = ['entgeltbescheinigung', 'lohnabrechnung', 'gehaltsabrechnung', 'entgeltabrechnung', 'verdienstabrechnung', 'abrechnung der brutto', 'gesamtbrutto', 'auszahlungsbetrag'];
+    for (const g of st.groups) for (const a of g.areas) for (const sb of a.subs) if (/^(Bezügemitteilungen|Gehaltsabrechnungen)$/.test(sb.name)) {
+      for (const k of add) if (!sb.keywords.includes(k)) sb.keywords.push(k);
+      if (sb.name === 'Bezügemitteilungen') sb.name = 'Bezüge- & Lohnabrechnungen';
+    }
+    st.v = 5; changed = true;
   }
   if (changed) await saveStructure();
 }
@@ -670,8 +678,8 @@ async function ingestFile(file) {
   if (/^image\//.test(file.type || '') || /\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name || '')) {
     try {
       let crop = null, mode = '';
-      if (S.settings.autoCrop !== false) { try { const d = await scanDetectBlob(file, file._frame || null); if (d) { crop = d.quad ? { quad: d.quad } : { rect: d.rect }; mode = d.mode; } } catch (e) { console.warn('Zuschnitt', e); } }
-      else if (file._frame) { crop = { rect: file._frame }; mode = 'frame'; }
+      if (file._frame && S.settings.autoCrop === true) { try { const d = await scanDetectBlob(file, file._frame); if (d) { crop = d.quad ? { quad: d.quad } : { rect: d.rect }; mode = d.mode; } } catch (e) { console.warn('Zuschnitt', e); } }
+      if (!crop && file._frame) { crop = { rect: file._frame }; mode = 'frame'; }
       const r = await processImage(file, 0, false, crop);
       return { key: sid(), blob: r.blob, src: file, rot: 0, enh: false, quad: crop && crop.quad || null, rect: crop && crop.rect || null, crop: mode, type: 'image/jpeg', name: (file.name || 'Seite').replace(/\.\w+$/, '') + '.jpg', thumb: r.thumb, dirty: true };
     } catch (e) { console.warn('Bild nicht lesbar, wird als Datei abgelegt', e); }
@@ -904,7 +912,7 @@ function analyzeText(text, opts = {}) {
   Object.assign(out, { sender: X.sender, subject: X.subject, ids: X.ids, date: X.date, year: X.year, period: X.period, amount: X.amount, mode: X.mode, paid: X.paid,
     due: X.due, dueNote: X.dueNote, installments: X.installments, apptDate: X.apptDate, apptTime: X.apptTime, fuel: X.fuel, contract: X.contract, effective: X.effective,
     validUntil: X.validUntil, issued: X.issued, delivery: X.delivery, appealDue: X.appealDue, prevBescheid: X.prevBescheid, lastschrift: X.lastschrift, debitDate: X.debitDate,
-    verrechnung: X.verrechnung, cash: X.cash, hasRbb: X.hasRbb });
+    verrechnung: X.verrechnung, cash: X.cash, hasRbb: X.hasRbb, lohn: X.lohn, lohnTitle: X.lohnTitle });
   // ---------- Dokumenttyp ----------
   const sn = X.sender ? norm(X.sender) : '';
   const T = rxTypes(P, X, { senderType: sn && S.learn.ty ? S.learn.ty[sn] : null });
@@ -984,11 +992,12 @@ function analyzeText(text, opts = {}) {
   return out;
 }
 const shortSender = (s) => String(s || '').replace(/\s+(gmbh\s*&\s*co\.?\s*kg|gmbh|mbh|ag|se|kg|e\.\s?v\.|kgaa|ohg|ug \(haftungsbeschränkt\))(?=$|[\s,.])\.?/gi, '').replace(/\s*,.*$/, '').replace(/\s+[–—-]\s+.*$/, '').replace(/\s{2,}/g, ' ').trim().slice(0, 32).trim();
+const MONTHS_DE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 function periodLabel(f) {
   const a = f.periodFrom, b = f.periodTo;
   if (a && b) {
     if (a.slice(5) === '01-01' && b.slice(5) === '12-31' && a.slice(0, 4) === b.slice(0, 4)) return a.slice(0, 4);
-    if (a.slice(0, 7) === b.slice(0, 7)) return `${a.slice(5, 7)}/${a.slice(0, 4)}`;
+    if (a.slice(0, 7) === b.slice(0, 7)) return `${MONTHS_DE[+a.slice(5, 7) - 1]} ${a.slice(0, 4)}`;
     return `${a.slice(5, 7)}/${a.slice(0, 4)}–${b.slice(5, 7)}/${b.slice(0, 4)}`;
   }
   return '';
@@ -998,6 +1007,7 @@ function suggestTitle(f) {
   const ar = areaById(f.areaId); const s = ar ? subOf(ar.area, f.subId) : null;
   let base = s ? s.t || s.name : '';
   const dt = f.dtype || 'dok';
+  if (dt === 'lohn') base = (F && F.ana && F.ana.lohnTitle) || (/bezüge/i.test(base) ? 'Bezügemitteilung' : 'Gehaltsabrechnung');
   if (!base || ['mahnung', 'aenderung', 'kuendigung', 'preisaenderung', 'mieterhoehung', 'inkasso', 'mahnbescheid', 'vollstreckung', 'bestellung', 'antrag'].includes(dt)) base = dt === 'dok' || dt === 'schreiben' ? base || 'Schreiben' : dtLabel(dt).split(' / ')[0];
   if (!base) return '';
   let per = periodLabel(f);
@@ -1444,12 +1454,13 @@ async function viewDoc(id) {
     if (d.mode === 'refund' && d.status === 'eingereicht') qa.push(['erstattet', 'Erstattet', 'check'], ['teilweise', 'Teilweise', 'euro'], ['abgelehnt', 'Abgelehnt', 'x']);
     if (d.mode === 'credit' && d.status === 'erwartet') qa.push(['erhalten', 'Geld erhalten', 'check']);
     const rows = [];
+    if (d.brutto != null) rows.push(['Brutto', eur(d.brutto)]);
     if (d.due) rows.push([d.mode === 'refund' ? 'Einreichen bis' : d.status === 'lastschrift' ? 'Abbuchung am' : d.mode === 'credit' ? 'Erwartet bis' : 'Fällig', fmtDate(d.due) + dueHint(d.due, isOpen(d))]);
     if (d.dueNote) rows.push(['', `<span class="small muted">${esc(d.dueNote)}</span>`]);
     if (d.submitted) rows.push(['Eingereicht am', fmtDate(d.submitted)]);
     if (d.mode === 'refund' && d.refunded != null) rows.push(['Erstattet', eur(d.refunded)]);
     if (d.doneDate) rows.push(['Erledigt am', fmtDate(d.doneDate)]);
-    money = `<div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><div class="small muted">${esc(MODE[d.mode])}</div><div class="bigamt ${d.mode === 'credit' ? 'pos' : ''}">${d.amount != null ? (d.mode === 'credit' ? '+' : '') + eur(d.amount) : '–'}</div></div>${statusPill(d)}</div>
+    money = `<div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><div class="small muted">${docType(d) === 'lohn' ? 'Auszahlung' + (d.periodFrom ? ' · ' + periodLabel(d) : '') : esc(MODE[d.mode])}</div><div class="bigamt ${d.mode === 'credit' ? 'pos' : ''}">${d.amount != null ? (d.mode === 'credit' ? '+' : '') + eur(d.amount) : '–'}</div></div>${statusPill(d)}</div>
       ${d.status === 'lastschrift' ? `<div class="rnote">SEPA-Lastschrift: keine Überweisung nötig – auf Kontodeckung zum Abbuchungstag achten. Danach wird automatisch „Bezahlt“ gesetzt.</div>` : ''}
       ${rows.length ? `<dl class="kv" style="margin-top:12px">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}
       ${qa.length && !d.superseded ? `<div class="actions">${qa.map(([v, l, ic]) => `<button class="btn sm ${v === 'abgelehnt' ? 'danger' : 'soft'}" data-act="quick" data-id="${d.id}" data-v="${v}">${icon(ic)}${l}</button>`).join('')}</div>` : ''}
@@ -1629,7 +1640,7 @@ function openViewer(srcs, start) {
 function emptyFields() {
   return { areaId: '', subId: '', year: '', title: '', sender: '', date: '', received: today(), served: '', periodFrom: '', periodTo: '', ref: '', dtype: 'dok', kind: 'dok', mode: 'none', amount: '', status: '', due: '', submitted: '', refunded: '', doneDate: '',
     appealWatch: true, appealDue: '', law: '', sector: '', noRbb: false, cStart: '', cEnd: '', cNotice: '', cCost: '', cInterval: 'm', cActive: true, autoRenew: false, effective: '', validUntil: '', issued: '', delivery: '',
-    tax: false, marks: [], links: [], tags: [], note: '', custom: {}, ids: {}, nk: false, widerruf: false, fs: false, prevBescheid: '',
+    tax: false, marks: [], links: [], tags: [], note: '', custom: {}, ids: {}, brutto: '', nk: false, widerruf: false, fs: false, prevBescheid: '',
     apptDate: '', apptTime: '', installments: [], dueDone: false, dueNote: '', keep: false };
 }
 function startDraft(ctx = {}) {
@@ -1645,7 +1656,7 @@ async function ensureDraft(editId, q) {
     if (F && F.id === editId) return;
     const d = S.docs.find((x) => x.id === editId); if (!d) throw new Error('Dokument nicht gefunden');
     const f = { ...emptyFields(), ...clone(d) };
-    for (const k of ['amount', 'refunded', 'cCost']) f[k] = d[k] != null ? amtStr(d[k]) : '';
+    for (const k of ['amount', 'refunded', 'cCost', 'brutto']) f[k] = d[k] != null ? amtStr(d[k]) : '';
     f.year = d.year ? String(d.year) : ''; f.custom = { ...(d.custom || {}) }; f.tags = [...(d.tags || [])]; f.marks = [...(d.marks || [])]; f.links = [...(d.links || [])];
     f.received = d.received || ''; f.dtype = docType(d); f.kind = dtFam(f.dtype);
     f.installments = (d.installments || []).map((i) => ({ date: i.date, amount: amtStr(i.amount), paid: !!i.paid, paidDate: i.paidDate || '' }));
@@ -1690,7 +1701,7 @@ function queuePageOcr(p) {
     fail: () => { if (p.gen === gen) { p.ocr = ''; if (F && F.pages.includes(p)) onFormOcr(); } },
   });
 }
-const slimAna = (o) => ({ dtype: o.dtype, typeConf: o.typeConf, typeHits: o.typeHits, typeRules: o.typeRules, areaConf: o.areaConf, areaMode: o.areaMode, areaScore: o.areaScore, template: o.template || null,
+const slimAna = (o) => ({ lohnTitle: o.lohnTitle || '', lohn: o.lohn || null, period: o.period || null, sender: o.sender, dtype: o.dtype, typeConf: o.typeConf, typeHits: o.typeHits, typeRules: o.typeRules, areaConf: o.areaConf, areaMode: o.areaMode, areaScore: o.areaScore, template: o.template || null,
   warnings: o.warnings, ids: o.ids, hits: o.hits, flags: o.flags, marks: o.marks, law: o.law, sector: o.sector, rid: o.rid, contract: o.contract, amount: o.amount });
 function onFormOcr() {
   const text = F.pages.map((p) => p.ocr || '').join('\n');
@@ -1747,6 +1758,8 @@ function applyAuto(o) {
     if (ar2 && (ar2.area.fields || []).some((x) => x.name === 'Liter') && o.fuel.liters != null && !F.touched.has('cf:Liter') && !f.custom.Liter) { f.custom.Liter = amtStr(o.fuel.liters); F.auto.add('cf:Liter'); }
     if (o.fuel.type && !f.note && !F.touched.has('note')) f.note = [o.fuel.type, o.fuel.liters != null ? amtStr(o.fuel.liters) + ' l' : '', o.fuel.ppl ? o.fuel.ppl.toFixed(3).replace('.', ',') + ' €/l' : ''].filter(Boolean).join(' · ');
   }
+  if (o.lohn && o.lohn.brutto && can('brutto')) { f.brutto = amtStr(o.lohn.brutto); F.auto.add('brutto'); }
+  if (o.dtype === 'lohn' && f.mode === 'credit' && !F.touched.has('status')) { f.status = 'erhalten'; if (!f.doneDate) f.doneDate = f.periodTo || o.date || today(); f.due = ''; F.auto.delete('due'); }
   if (!F.touched.has('marks')) { f.marks = [...(o.marks || [])]; if (!F.touched.has('tax')) { f.tax = marksTax(f.marks); if (f.tax) F.auto.add('tax'); } }
   if (o.flags && o.flags.copy && !f.tags.includes('Kopie')) f.tags.push('Kopie');
   if (can('title')) {
@@ -1799,6 +1812,7 @@ function formToDoc(f, base = {}) {
     keep: !!f.keep, apptDate: f.apptDate || '', apptTime: f.apptDate ? f.apptTime || '' : '',
     dueDone: !money ? !!f.dueDone : false, dueNote: f.due ? f.dueNote || '' : '',
     installments: (f.installments || []).filter((i) => i.date || i.amount).map((i) => ({ date: i.date || '', amount: parseAmount(i.amount), paid: !!i.paid, paidDate: i.paidDate || '' })).sort((a, b) => a.date.localeCompare(b.date)),
+    brutto: (f.dtype || '') === 'lohn' ? parseAmount(f.brutto) : null,
     tax: !!f.tax, marks: [...(f.marks || [])], links: [...(f.links || [])], ids: { ...(f.ids || {}) }, nk: !!f.nk, widerruf: !!f.widerruf, fs: !!f.fs,
     tags: [...f.tags], note: f.note, custom: Object.fromEntries(Object.entries(f.custom).filter(([, v]) => v !== '' && v != null)),
   };
@@ -1811,15 +1825,16 @@ function dlRow(x, withCal) {
     ${amp && x.task !== false ? `<span class="pill ${amp.cls}">${amp.label}${n >= 0 ? ' · ' + (n === 0 ? 'heute' : n + ' T.') : ' · ' + -n + ' T.'}</span>` : x.task === false ? '<span class="pill grey">Info</span>' : ''}
     ${withCal && x.date && n >= 0 && x.task !== false ? calBtn(x.d, x.type, x.date, x.time, x.i, true) : ''}</div>`;
 }
+const DT_MAIN = ['bescheid', 'lohn', 'rechnung', 'kassenbon', 'abrechnung', 'gutschrift', 'mahnung', 'vertrag', 'police', 'kuendigung', 'preisaenderung', 'bescheinigung', 'termin', 'dok'];
 function formInner() {
   const f = F.f; const ar = areaById(f.areaId); const a = ar ? ar.area : null; const dt = f.dtype || 'dok'; const fam = dtFam(dt); const A = F.ana;
   const realAreas = (arch) => groups().map((g) => ({ g, l: g.areas.filter((x) => !!x.archived === arch) })).filter((x) => x.l.length);
-  let areaSel = `<select class="inp ${F.auto.has('areaId') ? 'auto' : ''}" data-f="areaId"><option value="">– Bereich wählen (sonst „Unsortiert“) –</option>${realAreas(false).map(({ g, l }) => `<optgroup label="${esc(g.name)}">${l.map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}`;
-  const vopts = Object.keys(VAREAS).filter((k) => !allAreas().some((x) => x.area.rk === k));
-  areaSel += `<optgroup label="Neu anlegen (Regelwerk)">${vopts.map((k) => `<option value="v:${k}" ${'v:' + k === f.areaId ? 'selected' : ''}>${esc(VAREAS[k].name)}</option>`).join('')}</optgroup>`;
-  areaSel += `${realAreas(true).length ? `<optgroup label="Archiv (frühere Lebenssituation)">${realAreas(true).flatMap(({ l }) => l).map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''}<option value="__new">+ Eigener Bereich …</option></select>`;
+  let areaSel = `<select class="inp ${F.auto.has('areaId') ? 'auto' : ''}" data-f="areaId"><option value="">– Bereich wählen –</option>${realAreas(false).map(({ g, l }) => `<optgroup label="${esc(g.name)}">${l.map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}`;
+  if (f.areaId && f.areaId.startsWith('v:') && ar) areaSel += `<optgroup label="Neu"><option value="${f.areaId}" selected>${esc(ar.area.name)} (wird angelegt)</option></optgroup>`;
+  areaSel += `${realAreas(true).length ? `<optgroup label="Archiv">${realAreas(true).flatMap(({ l }) => l).map((x) => `<option value="${x.id}" ${x.id === f.areaId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>` : ''}<option value="__new">+ Eigener Bereich …</option></select>`;
   const subOpts = a ? [['', '– ohne –'], ...a.subs.map((s) => [s.id, s.name]), ...(a.virtual ? [] : [['__new', '+ Neuer Unterpunkt …']])] : [['', 'erst Bereich wählen']];
-  const dtSel = `<select class="inp ${F.auto.has('dtype') ? 'auto' : ''}" data-f="dtype">${DT_GROUPS.map(([g, l]) => `<optgroup label="${g}">${l.map((k) => `<option value="${k}" ${k === dt ? 'selected' : ''}>${esc(dtLabel(k))}</option>`).join('')}</optgroup>`).join('')}</select>`;
+  const dtList = DT_MAIN.includes(dt) ? DT_MAIN : [...DT_MAIN.slice(0, -1), dt, 'dok'];
+  const dtSel = sel('dtype', dtList.map((k) => [k, dtLabel(k).replace(' (Entgeltbescheinigung)', '')]), dt);
   const yrs = []; const cy = new Date().getFullYear(); for (let y = cy + 1; y >= cy - 15; y--) yrs.push(String(y));
   const senderPresets = [...(a ? a.senders : []), ...groups().flatMap((g) => g.areas.flatMap((x) => x.senders || []))];
   const titlePresets = a ? a.subs.map((s) => s.t || s.name) : [];
@@ -1827,105 +1842,100 @@ function formInner() {
   const pagesHtml = F.pages.map((p, i) => {
     if (!p.url && p.thumb) p.url = URL.createObjectURL(p.thumb);
     const pdf = p.type === 'application/pdf'; const gen = !pdf && !isImg(p.type);
-    return `<div class="page"><div class="pimg" data-act="pview" data-k="${p.key}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="tc small" style="padding:6px;word-break:break-all">${icon(pdf ? 'file' : gen ? 'file' : 'image')}<br>${gen ? esc(p.name.slice(0, 28)) : ''}</div>`}<span class="badge">${pdf ? 'PDF' + (p.pages > 1 ? ' · ' + p.pages + ' S.' : '') : gen ? fileExt(p).toUpperCase() : 'S. ' + (i + 1)}</span>${p.crop ? `<span class="cropb">${p.crop === 'doc' ? 'erkannt' : p.crop === 'frame' ? 'Rahmen' : 'zugeschnitten'}</span>` : ''}</div>
+    return `<div class="page"><div class="pimg" data-act="pview" data-k="${p.key}">${p.url ? `<img src="${p.url}" alt="">` : `<div class="tc small" style="padding:6px;word-break:break-all">${icon('file')}<br>${gen ? esc(p.name.slice(0, 28)) : ''}</div>`}<span class="badge">${pdf ? 'PDF' + (p.pages > 1 ? ' · ' + p.pages + ' S.' : '') : gen ? fileExt(p).toUpperCase() : 'S. ' + (i + 1)}</span></div>
       <div class="pact">${pdf || gen ? '' : `<button data-act="pcrop" data-k="${p.key}" aria-label="Zuschneiden">${icon('crop')}</button><button data-act="prot" data-k="${p.key}" aria-label="Drehen">${icon('rotate')}</button><button class="${p.enh ? 'on' : ''}" data-act="penh" data-k="${p.key}" aria-label="Scan-Optik">${icon('sun')}</button>`}${i > 0 ? `<button data-act="pleft" data-k="${p.key}" aria-label="Nach vorne">${icon('chevL')}</button>` : ''}<button data-act="pdel" data-k="${p.key}" aria-label="Entfernen">${icon('trash')}</button></div></div>`;
   }).join('');
-  // ---------- Erkennung ----------
+  // ---------- Erkannt (kurz) ----------
   let erk = '';
-  const cands = (F.cands || []).filter((c) => areaById(c.areaId));
+  const cands = (F.cands || []).filter((c) => areaById(c.areaId)).slice(0, 2);
   if (A && !F.id) {
-    const am = A.areaMode;
-    const candHtml = cands.map((c, i) => {
-      const ar2 = areaById(c.areaId); const s2 = subOf(ar2.area, c.subId); const on = c.areaId === f.areaId && (!c.subId || c.subId === f.subId);
-      return `<button class="cand ${on ? 'on' : ''}" data-act="pickCand" data-i="${i}"><div class="ics" style="${cvars(ar2.group.color)}">${icon(ar2.area.icon)}</div>
-        <div class="ct"><b>${c.virtual ? 'Neu: ' : ''}${esc(ar2.area.name)}${s2 ? ' › ' + esc(s2.name) : ''}</b><small>${c.virtual ? 'wird in „' + esc(ar2.group.name) + '“ angelegt' : esc(ar2.group.name)}${c.reasons.length ? ' · ' + esc(c.reasons.slice(0, 2).join(' · ')) : ''}</small></div>
-        ${on ? `<span class="ok">${icon('check')}</span>` : `<span class="pct">${Math.round(c.conf * 100)} %</span>`}</button>`;
+    const per = periodLabel(f);
+    const facts = [per ? `<span>${icon('calendar')}${esc(per)}</span>` : f.date ? `<span>${icon('calendar')}${fmtDate(f.date)}</span>` : '',
+      A.lohn && A.lohn.brutto ? `<span>Brutto <b>${eur(A.lohn.brutto)}</b></span>` : '',
+      f.amount ? `<span>${A.lohn ? 'Auszahlung' : f.mode === 'credit' ? 'Erhalt' : 'Betrag'} <b>${eur(parseAmount(f.amount))}</b></span>` : ''].filter(Boolean).join('');
+    const on = (c) => c.areaId === f.areaId && (!c.subId || c.subId === f.subId);
+    const candHtml = A.areaMode === 'auto' && cands[0] && on(cands[0]) ? '' : cands.map((c, i) => {
+      const ar2 = areaById(c.areaId); const s2 = subOf(ar2.area, c.subId);
+      return `<button class="cand ${on(c) ? 'on' : ''}" data-act="pickCand" data-i="${i}"><div class="ics" style="${cvars(ar2.group.color)}">${icon(ar2.area.icon)}</div>
+        <div class="ct"><b>${c.virtual ? 'Neu: ' : ''}${esc(ar2.area.name)}${s2 ? ' › ' + esc(s2.name) : ''}</b><small>${esc(ar2.group.name)}</small></div>${on(c) ? `<span class="ok">${icon('check')}</span>` : `<span class="pct">${Math.round(c.conf * 100)} %</span>`}</button>`;
     }).join('');
-    const links = (F.linkSugg || []).map((l) => { const d2 = S.docs.find((x) => x.id === l.id); if (!d2) return ''; const on = f.links.includes(l.id);
-      return `<button class="lnk ${on ? 'on' : ''}" data-act="togLink" data-id="${l.id}"><span class="ck">${icon('check')}</span><span class="lt"><b>${esc(d2.title)}</b><small>${esc(l.why)}${d2.date ? ' · ' + fmtDate(d2.date) : ''}</small></span></button>`; }).join('');
-    const idRows = Object.entries(A.ids || {}).filter(([, v]) => v).map(([k, v]) => `<span class="tg plain">${esc((ID_NAMES[k] || k))}: ${esc(rxMask(k, v))}</span>`).join('');
-    erk = `<div class="fcard erk"><h3>${icon('sparkle')}Erkennung</h3>
-      <div class="erk-type"><div><small>Dokumenttyp</small><b>${esc(dtLabel(A.dtype))}</b></div>${confPill(A.typeConf || 0)}</div>
-      ${A.template ? `<div class="erk-line">${icon('repeat')}<span>Wiedererkannt: so schon <b>${A.template.n}×</b> abgelegt${A.template.title ? ` („${esc(fillPattern(A.template.title, f.sender, ''))}“)` : ''}</span></div>` : ''}
-      <div class="erk-sub">${!cands.length ? 'Kein Bereich sicher erkannt – bitte unten wählen, sonst landet es unter „Unsortiert“.' : am === 'auto' ? 'Ablage sicher erkannt' : am === 'suggest' ? 'Ablage-Vorschlag – bitte mit einem Tipp bestätigen' : 'Ablage unsicher – bitte auswählen'}</div>
-      ${candHtml}
-      ${(A.warnings || []).map((w) => `<div class="calc warn">${icon('alert')}<div>${esc(w)}</div></div>`).join('')}
-      ${links ? `<div class="erk-sub">Gehört vermutlich zu diesem Vorgang</div>${links}` : ''}
-      <details class="why"><summary>${icon('info')}Warum so erkannt?</summary><div class="tags" style="margin-top:8px">${(A.hits || []).map((h) => `<span class="tg plain">${esc(h)}</span>`).join('')}</div>${idRows ? `<div class="small muted" style="margin:6px 2px 4px">Erkannte Nummern</div><div class="tags">${idRows}</div>` : ''}
-        <div class="small muted" style="margin-top:6px">Die App lernt mit: Korrigierst du Bereich oder Typ, wird das beim nächsten Dokument desselben Absenders berücksichtigt.</div></details></div>`;
+    const links = (F.linkSugg || []).slice(0, 2).map((l) => { const d2 = S.docs.find((x) => x.id === l.id); if (!d2) return ''; const lon = f.links.includes(l.id);
+      return `<button class="lnk ${lon ? 'on' : ''}" data-act="togLink" data-id="${l.id}"><span class="ck">${icon('check')}</span><span class="lt"><b>${esc(d2.title)}</b><small>${esc(l.why)}</small></span></button>`; }).join('');
+    const warn = (A.warnings || [])[0];
+    erk = `<div class="fcard erk"><div class="erk-type"><div><small>Erkannt</small><b>${esc(dtLabel(A.dtype).replace(' (Entgeltbescheinigung)', ''))}</b></div>${A.template ? `<span class="pill pur">${icon('repeat')}${A.template.n}× bekannt</span>` : confPill(A.typeConf || 0)}</div>
+      ${facts ? `<div class="erk-facts">${facts}</div>` : ''}
+      ${candHtml ? `<div class="erk-sub">${A.areaMode === 'suggest' ? 'Ablage-Vorschlag – bitte antippen' : 'Wo ablegen?'}</div>${candHtml}` : ''}
+      ${warn ? `<div class="calc warn">${icon('alert')}<div>${esc(warn)}</div></div>` : ''}
+      ${links ? `<div class="erk-sub">Gehört dazu</div>${links}` : ''}</div>`;
   }
-  const autoBar = F.ocrAuto && F.auto.size && !F.id ? `<div class="autobar">${icon('sparkle')}<div><b>Automatisch ausgefüllt</b> – lila markierte Felder bitte kurz prüfen.</div></div>` : '';
-  // ---------- Geld ----------
+  // ---------- Betrag ----------
   const dueHintTxt = f.dueNote && F.auto.has('due') ? `<div class="hint">${esc(f.dueNote)}</div>` : '';
-  const instRows = (f.installments || []).map((it, i) => `<div class="grid-inst"><input class="inp ${F.auto.has('installments') ? 'auto' : ''}" type="date" data-inst="${i}" data-k="date" value="${esc(it.date)}"><input class="inp ${F.auto.has('installments') ? 'auto' : ''}" inputmode="decimal" placeholder="0,00 €" data-inst="${i}" data-k="amount" value="${esc(it.amount)}"><button type="button" class="iconbtn ghost" data-act="rmInst" data-i="${i}" aria-label="Entfernen">${icon('trash')}</button></div>`).join('');
-  const instSum = (f.installments || []).reduce((s, i) => s + (parseAmount(i.amount) || 0), 0);
-  const instBlock = f.installments && f.installments.length ? `<div class="fld" style="margin-top:8px"><span>Zahltermine / Raten <em>${eur(instSum)}</em></span>${instRows}<button type="button" class="linkbtn" data-act="addInst">${icon('plus')}Weiterer Termin</button></div>` : `<button type="button" class="linkbtn" data-act="addInst" style="margin-top:6px">${icon('plus')}Mehrere Zahltermine / Raten</button>`;
   let money = '';
   if (f.mode !== 'none') {
     const st = STATUS[f.mode];
-    money += `<div class="grid2">${fld('Betrag (€)', inp('amount', f.amount, 'inputmode="decimal" placeholder="0,00"'))}${fld('Status', sel('status', st, f.status || st[0][0]))}</div>`;
-    money += `<div class="grid2">${fld(f.mode === 'refund' ? 'Einreichen bis' : f.mode === 'credit' ? 'Erwartet bis' : f.status === 'lastschrift' ? 'Abbuchung am' : 'Fällig am', inp('due', f.due, 'type="date"'))}${f.mode === 'refund' ? fld('Eingereicht am', inp('submitted', f.submitted, 'type="date"')) : fld('Erledigt am', inp('doneDate', f.doneDate, 'type="date"'))}</div>${dueHintTxt}`;
-    if (f.mode === 'refund') money += `<div class="grid2">${fld('Erstatteter Betrag (€)', inp('refunded', f.refunded, 'inputmode="decimal" placeholder="0,00"'))}${fld('Erledigt am', inp('doneDate', f.doneDate, 'type="date"'))}</div>`;
+    money += `<div class="grid2">${fld(dt === 'lohn' ? 'Auszahlung (€)' : 'Betrag (€)', inp('amount', f.amount, 'inputmode="decimal" placeholder="0,00"'))}${dt === 'lohn' ? fld('Brutto (€)', inp('brutto', f.brutto, 'inputmode="decimal" placeholder="0,00"')) : fld('Status', sel('status', st, f.status || st[0][0]))}</div>`;
+    const showDue = dt !== 'lohn' && mainOpen({ mode: f.mode, status: f.status || st[0][0] });
+    if (showDue) money += fld(f.mode === 'refund' ? 'Einreichen bis' : f.mode === 'credit' ? 'Erwartet bis' : f.status === 'lastschrift' ? 'Abbuchung am' : 'Fällig am', inp('due', f.due, 'type="date"')) + dueHintTxt;
+    if (f.mode === 'refund' && f.status !== 'offen') money += `<div class="grid2">${fld('Eingereicht am', inp('submitted', f.submitted, 'type="date"'))}${fld('Erstattet (€)', inp('refunded', f.refunded, 'inputmode="decimal" placeholder="0,00"'))}</div>`;
   }
-  // ---------- Fristen ----------
+  // ---------- Fristen (berechnet, nur Anzeige) ----------
   const prev = formToDoc(f, { id: F.id || 'new' });
-  const dls = docDeadlines(prev, true).filter((x) => x.type !== 'Termin' && !/^Rate|fällig$|^Zahlung|^Einreichen|^Gutschrift|^Abbuchung/.test(x.type) && x.type !== 'Frist');
-  let fr = dls.map((x) => dlRow(x, false)).join('');
+  const dls = docDeadlines(prev, true).filter((x) => x.date && x.date >= today() && x.task !== false && x.type !== 'Termin' && !/^Rate|fällig$|^Zahlung|^Einreichen|^Gutschrift|^Abbuchung|^Frist$/.test(x.type));
+  const frShow = dls.slice(0, 2).map((x) => dlRow(x, false)).join('');
+  // ---------- Weitere Angaben (zugeklappt) ----------
+  let fr = '';
   if (fam === 'bescheid') {
-    fr += tgl('appealWatch', 'Einspruchs-/Widerspruchsfrist überwachen', 'Erscheint unter „Fristen“, bis der Bescheid geprüft ist', f.appealWatch !== false);
+    fr += tgl('appealWatch', 'Einspruchsfrist überwachen', '', f.appealWatch !== false);
     if (f.appealWatch !== false) {
-      if (['bescheid', 'aenderung', 'vorlaeufig', 'schreiben'].includes(dt)) fr += fld('Frist berechnen nach', sel('law', [['', 'automatisch'], ...['ao', 'sgb', 'vwvfg'].map((k) => [k, LAWS[k]])], f.law));
-      if (['mahnbescheid', 'vollstreckung', 'bussgeld'].includes(dt)) fr += fld('Zugestellt am (Datum auf dem Umschlag)', inp('served', f.served, 'type="date"'), 'Fristbeginn');
-      fr += `<div class="grid2">${fld('Abweichende Frist laut Bescheid', inp('appealDue', f.appealDue, 'type="date"'))}<div class="fld"><span>&nbsp;</span>${tgl('noRbb', 'Ohne Belehrung', '1 Jahr', !!f.noRbb)}</div></div>`;
+      if (['mahnbescheid', 'vollstreckung', 'bussgeld'].includes(dt)) fr += fld('Zugestellt am (Umschlag)', inp('served', f.served, 'type="date"'));
+      fr += fld('Abweichende Frist laut Bescheid', inp('appealDue', f.appealDue, 'type="date"'));
     }
   }
   if (fam === 'vertrag') {
-    fr += `${tgl('cActive', 'Vertrag läuft noch', '', f.cActive !== false)}
-      <div class="grid2">${fld('Beginn', inp('cStart', f.cStart, 'type="date"'))}${fld('Laufzeit bis', inp('cEnd', f.cEnd, 'type="date"'))}</div>
-      <div class="grid2">${fld('Kündigungsfrist', sel('cNotice', Object.entries(NOTICE), f.cNotice))}<div class="fld"><span>&nbsp;</span>${tgl('autoRenew', 'Verlängert sich', 'automatisch', !!f.autoRenew)}</div></div>
+    fr += `<div class="grid2">${fld('Laufzeit bis', inp('cEnd', f.cEnd, 'type="date"'))}${fld('Kündigungsfrist', sel('cNotice', Object.entries(NOTICE), f.cNotice))}</div>
       <div class="grid2">${fld('Kosten (€)', inp('cCost', f.cCost, 'inputmode="decimal" placeholder="0,00"'))}${fld('Intervall', sel('cInterval', Object.entries(INTERVAL).map(([k, v]) => [k, v[0]]), f.cInterval))}</div>`;
   }
-  if (['preisaenderung', 'mieterhoehung', 'kuendigung'].includes(dt) || (f.marks || []).includes('sonderkuendigung')) fr += fld(dt === 'kuendigung' ? 'Vertragsende zum' : 'Gilt ab (Wirksamwerden)', inp('effective', f.effective, 'type="date"'));
-  if (dt === 'ausweis') fr += `<div class="grid2">${fld('Gültig bis', inp('validUntil', f.validUntil, 'type="date"'))}${fld('Ausgestellt am', inp('issued', f.issued, 'type="date"'))}</div>`;
-  if (dt === 'bestellung' || f.widerruf) fr += fld('Ware erhalten am', inp('delivery', f.delivery, 'type="date"'), 'Beginn der Widerrufsfrist');
-  if (f.mode === 'none') fr += fld('Eigene Frist (z. B. Unterlagen einreichen)', inp('due', f.due, 'type="date"')) + dueHintTxt;
-  const showAppt = f.apptDate || F.showAppt || dt === 'termin';
-  const apptBlock = showAppt ? `<div class="grid2">${fld('Termin am', inp('apptDate', f.apptDate, 'type="date"'))}${fld('Uhrzeit', inp('apptTime', f.apptTime, 'type="time"'))}</div>` : `<button type="button" class="linkbtn" data-act="showAppt">${icon('calendar')}Termin hinzufügen</button>`;
-  // ---------- Markierungen ----------
-  const mkHtml = Object.entries(MARKS).filter(([k]) => k !== 'vorlaeufig' || f.marks.includes(k)).map(([k, m]) => `<button type="button" class="mk ${f.marks.includes(k) ? 'on' : ''} ${F.auto.has('marks') || (!F.touched.has('marks') && f.marks.includes(k) && !F.id) ? 'auto' : ''}" data-act="togMark" data-m="${k}">${f.marks.includes(k) ? icon('check') : ''}${esc(m.label)}</button>`).join('');
+  if (['preisaenderung', 'mieterhoehung', 'kuendigung'].includes(dt)) fr += fld(dt === 'kuendigung' ? 'Vertragsende zum' : 'Gilt ab', inp('effective', f.effective, 'type="date"'));
+  if (dt === 'ausweis') fr += fld('Gültig bis', inp('validUntil', f.validUntil, 'type="date"'));
+  if (f.mode === 'none' && dt !== 'termin') fr += fld('Eigene Frist', inp('due', f.due, 'type="date"')) + dueHintTxt;
+  const apptBlock = `<div class="grid2">${fld('Termin am', inp('apptDate', f.apptDate, 'type="date"'))}${fld('Uhrzeit', inp('apptTime', f.apptTime, 'type="time"'))}</div>`;
+  const instRows = (f.installments || []).map((it, i) => `<div class="grid-inst"><input class="inp" type="date" data-inst="${i}" data-k="date" value="${esc(it.date)}"><input class="inp" inputmode="decimal" placeholder="0,00 €" data-inst="${i}" data-k="amount" value="${esc(it.amount)}"><button type="button" class="iconbtn ghost" data-act="rmInst" data-i="${i}" aria-label="Entfernen">${icon('trash')}</button></div>`).join('');
+  const instBlock = f.installments && f.installments.length ? `<div class="fld"><span>Raten / Zahltermine</span>${instRows}<button type="button" class="linkbtn" data-act="addInst">${icon('plus')}Weiterer Termin</button></div>` : '';
+  const mkHtml = Object.entries(MARKS).filter(([k]) => k !== 'vorlaeufig' || f.marks.includes(k)).map(([k, m]) => `<button type="button" class="mk ${f.marks.includes(k) ? 'on' : ''}" data-act="togMark" data-m="${k}">${f.marks.includes(k) ? icon('check') : ''}${esc(m.label.replace(/^Steuer: /, ''))}</button>`).join('');
   const cfId = (n) => 'dl-cf-' + n.replace(/[^\w]/g, '_');
   const custom = a && a.fields && a.fields.length ? a.fields.map((cf) => fld(esc(cf.name), `<input class="inp ${F.auto.has('cf:' + cf.name) ? 'auto' : ''}" data-f="cf:${esc(cf.name)}" value="${esc(f.custom[cf.name] || '')}" ${cf.type === 'date' ? 'type="date"' : cf.type === 'number' ? 'inputmode="decimal"' : `list="${cfId(cf.name)}"`} autocomplete="off">${cf.type === 'text' ? dl(cfId(cf.name), suggestions('cf:' + cf.name)) : ''}`)).join('') : '';
-  const moreOpen = f.tags.length || f.note || (a && a.fields && a.fields.some((cf) => f.custom[cf.name])) || F.moreOpen;
-  return `${erk}${autoBar}
+  const isAppt = dt === 'termin' || !!f.apptDate;
+  return `${erk}
   <div class="fcard"><h3>${icon('image')}Seiten</h3>
     <div class="pages">${pagesHtml}
       <button class="addpage" data-act="addCam">${icon('camera')}Foto</button>
       <button class="addpage" data-act="addFile">${icon('image')}Galerie</button>
       <button class="addpage" data-act="addAny">${icon('upload')}Datei</button></div>
     <div class="ocrstate" id="ocrstate">${ocrStateHtml()}</div></div>
-  <div class="fcard"><h3>${icon('folder')}1 · Einordnung</h3>
-    ${fld('Kategorie / Bereich', areaSel)}
-    <div class="${!a || a.useYears ? 'grid-sy' : ''}">${fld('Unterpunkt', sel('subId', subOpts, f.subId))}${!a || a.useYears ? fld('Ordner', inp('year', f.year, 'inputmode="numeric" list="dl-year" placeholder="' + cy + '"') + dl('dl-year', yrs)) : ''}</div>
-    ${fld('Dokumenttyp', dtSel)}
-    <div class="grid2">${fld('Zeitraum von', inp('periodFrom', f.periodFrom, 'type="date"'))}${fld('bis', inp('periodTo', f.periodTo, 'type="date"'))}</div>
-    <div class="small muted" style="margin:-4px 2px 0">Ordner-Jahr = Bezugszeitraum (Steuerbescheid für 2025 → 2025)</div></div>
-  <div class="fcard"><h3>${icon('file')}2 · Daten</h3>
-    ${fld('Titel', inp('title', f.title, 'list="dl-title" placeholder="z. B. Einkommensteuerbescheid – Finanzamt – 2025"') + dl('dl-title', suggestions('title', titlePresets)))}
+  <div class="fcard"><h3>${icon('folder')}Ablage</h3>
+    ${fld('Bereich', areaSel)}
+    <div class="${!a || a.useYears ? 'grid-sy' : ''}">${fld('Unterpunkt', sel('subId', subOpts, f.subId))}${!a || a.useYears ? fld('Jahr', inp('year', f.year, 'inputmode="numeric" list="dl-year" placeholder="' + cy + '"') + dl('dl-year', yrs)) : ''}</div>
+    ${fld('Art', dtSel)}</div>
+  <div class="fcard"><h3>${icon('file')}Angaben</h3>
+    ${fld('Titel', inp('title', f.title, 'list="dl-title"') + dl('dl-title', suggestions('title', titlePresets)))}
     ${fld('Absender', inp('sender', f.sender, 'list="dl-sender" placeholder="z. B. Finanzamt"') + dl('dl-sender', suggestions('sender', senderPresets)))}
-    <div class="grid2">${fld(fam === 'bescheid' ? 'Bescheiddatum' : fam === 'rechnung' ? 'Rechnungsdatum' : 'Datum des Schreibens', inp('date', f.date, 'type="date"'))}${fld('Eingegangen am', inp('received', f.received, 'type="date"'))}</div>
-    ${fld('Aktenzeichen / Nr.', inp('ref', f.ref, 'list="dl-ref"') + dl('dl-ref', suggestions('ref')))}
-    ${apptBlock}</div>
-  <div class="fcard"><h3>${icon('euro')}3 · Betrag & Status</h3>${seg('mode', Object.entries(MODE_SHORT), f.mode)}<div class="small muted" style="margin:-4px 2px 12px">${f.mode === 'pay' ? 'Ich muss zahlen (Rechnung, Nachzahlung, Lastschrift)' : f.mode === 'refund' ? 'Ich reiche ein und bekomme Geld zurück (z. B. Arztrechnung)' : f.mode === 'credit' ? 'Ich bekomme Geld (z. B. Steuererstattung, Guthaben)' : 'Kein Geldbetrag'}</div>${money || '<div class="small muted">Für Rechnungen, Erstattungen oder Bescheide mit Betrag oben auswählen – dann gibt es den Status-Tracker.</div>'}${instBlock}</div>
-  <div class="fcard"><h3>${icon('clock')}4 · Fristen</h3>${fr || '<div class="small muted">Keine Fristen für diesen Dokumenttyp.</div>'}</div>
-  <div class="fcard"><h3>${icon('tag')}5 · Markierungen</h3><div class="mks">${mkHtml}</div>
-    ${tgl('tax', 'Für die Steuererklärung relevant', 'Wird in der Jahresübersicht gesammelt', !!f.tax)}</div>
-  <details class="fcard more" ${moreOpen ? 'open' : ''}><summary><h3>${icon('more')}Weiteres<span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">Schlagwörter, Notiz, eigene Felder</span></h3></summary>
+    <div class="grid2">${fld('Datum', inp('date', f.date, 'type="date"'))}${fld(dt === 'lohn' ? 'Monat (von)' : 'Bezieht sich auf (von)', inp('periodFrom', f.periodFrom, 'type="date"'))}</div>
+    ${f.periodFrom || f.periodTo ? `<div class="grid2"><div></div>${fld('bis', inp('periodTo', f.periodTo, 'type="date"'))}</div>` : ''}
+    ${isAppt ? apptBlock : ''}
+    ${frShow ? `<div class="fld"><span>Frist (automatisch berechnet)</span>${frShow}</div>` : ''}</div>
+  <div class="fcard"><h3>${icon('euro')}Betrag</h3>${seg('mode', Object.entries(MODE_SHORT), f.mode)}${money}</div>
+  <details class="fcard more" ${F.moreOpen ? 'open' : ''}><summary><h3>${icon('more')}Weitere Angaben<span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:500">optional</span></h3></summary>
+    <div class="grid2">${fld('Eingegangen am', inp('received', f.received, 'type="date"'))}${fld('Aktenzeichen / Nr.', inp('ref', f.ref, 'list="dl-ref"') + dl('dl-ref', suggestions('ref')))}</div>
+    ${fr}
+    ${!isAppt ? `<button type="button" class="linkbtn" data-act="showAppt" style="${F.showAppt ? 'display:none' : ''}">${icon('calendar')}Termin hinzufügen</button>${F.showAppt ? apptBlock : ''}` : ''}
+    ${instBlock || (f.mode !== 'none' ? `<button type="button" class="linkbtn" data-act="addInst">${icon('plus')}Mehrere Zahltermine / Raten</button>` : '')}
+    <div class="fld"><span>Markierungen</span><div class="mks">${mkHtml}</div></div>
+    ${tgl('tax', 'Für die Steuererklärung', 'in der Jahresübersicht sammeln', !!f.tax)}
     <div class="fld"><span>Schlagwörter</span><div class="tags">${f.tags.map((t, i) => `<span class="tg">${esc(t)}<button type="button" data-act="rmtag" data-i="${i}" aria-label="Entfernen">${icon('x')}</button></span>`).join('')}</div>
-      <input class="inp" id="taginp" list="dl-tag" placeholder="Schlagwort eingeben + Enter" autocomplete="off" enterkeyhint="done">${dl('dl-tag', suggestions('tag', TAG_PRESETS).filter((t) => !f.tags.includes(t)))}</div>
-    ${a && a.retainMonths ? tgl('keep', 'Dauerhaft behalten', `Sonst ${a.retainMonths} Monate nach ${f.apptDate ? 'dem Termin' : 'dem Datum'} automatisch aussortiert`, f.keep) : ''}
+      <input class="inp" id="taginp" list="dl-tag" placeholder="Schlagwort + Enter" autocomplete="off" enterkeyhint="done">${dl('dl-tag', suggestions('tag', TAG_PRESETS).filter((t) => !f.tags.includes(t)))}</div>
+    ${a && a.retainMonths ? tgl('keep', 'Dauerhaft behalten', `sonst nach ${a.retainMonths} Monaten aussortiert`, f.keep) : ''}
     ${custom}
     ${fld('Notiz', `<textarea class="inp" data-f="note" placeholder="Eigene Notizen …">${esc(f.note)}</textarea>`)}
-    ${a && !a.virtual ? `<button type="button" class="btn sm" data-act="addField" data-a="${a.id}" style="margin-top:4px">${icon('plus')}Eigenes Feld für „${esc(a.name)}“</button>` : ''}
   </details>
   ${F.id ? `<button class="btn danger block" data-act="delDoc" data-id="${F.id}">${icon('trash')}Dokument löschen</button>` : ''}`;
 }
@@ -1957,7 +1967,7 @@ function addTag(v, keepFocus = true) {
   if (!F.f.tags.includes(v)) F.f.tags.push(v);
   saveDraftSoon(); rerenderForm(); const t = $('#taginp'); if (t) { t.value = ''; if (keepFocus) t.focus({ preventScroll: true }); }
 }
-const RERENDER = new Set(['areaId', 'subId', 'dtype', 'mode', 'status', 'date', 'received', 'served', 'periodFrom', 'periodTo', 'cEnd', 'cStart', 'cNotice', 'appealWatch', 'appealDue', 'law', 'noRbb', 'cActive', 'autoRenew', 'year', 'effective', 'validUntil', 'issued', 'delivery', 'due', 'apptDate', 'tax']);
+const RERENDER = new Set(['brutto', 'areaId', 'subId', 'dtype', 'mode', 'status', 'date', 'received', 'served', 'periodFrom', 'periodTo', 'cEnd', 'cStart', 'cNotice', 'appealWatch', 'appealDue', 'law', 'noRbb', 'cActive', 'autoRenew', 'year', 'effective', 'validUntil', 'issued', 'delivery', 'due', 'apptDate', 'tax']);
 async function setField(name, val, commit, el) {
   const f = F.f;
   if (name === 'areaId' && val === '__new') { el.value = f.areaId; const r = await promptNewArea(); if (r) val = r; else return; }
@@ -2241,6 +2251,8 @@ function buildReport(year, scope) {
     const groupsT = cats.map(([k, l]) => { const list = tax.filter((d) => !used.has(d.id) && (k ? (d.marks || []).includes(k) : true)); list.forEach((d) => used.add(d.id)); return [l, list]; }).filter(([, l]) => l.length);
     h += `<h4>Für die Steuererklärung ${year}</h4><table class="rt"><thead><tr><th>Beleg</th><th class="r">Betrag</th></tr></thead><tbody>${groupsT.map(([l, list]) => `<tr class="grp"><td colspan="2">${esc(l)}</td></tr>` + list.map((d) => tr([esc(d.title) + sub([fmtDate(d.date), areaName(d), (d.marks || []).includes('handwerker') && /\bbar\b|barzahlung/i.test(d.ocr || '') ? '⚠ Barzahlung – § 35a Abs. 5 EStG' : ''].filter(Boolean).join(' · ')), R(eur(d.amount) || '–')])).join('')).join('')}</tbody><tfoot>${tr(['Summe', R(eur(sumBy(tax, (d) => d.amount)))])}</tfoot></table>`;
   }
+  const lohn = docs.filter((d) => docType(d) === 'lohn').sort((a, b) => (a.periodFrom || a.date || '').localeCompare(b.periodFrom || b.date || ''));
+  if (lohn.length) h += `<h4>Lohn & Bezüge ${year}</h4><table class="rt"><thead><tr><th>Monat</th><th class="r">Brutto</th><th class="r">Auszahlung</th></tr></thead><tbody>${lohn.map((d) => tr([esc(d.periodFrom ? periodLabel(d) : fmtDate(d.date)) + sub(esc(d.sender || '')), R(eur(d.brutto) || '–'), R(eur(d.amount) || '–')])).join('')}</tbody><tfoot>${tr(['Summe', R(eur(sumBy(lohn, (d) => d.brutto))), R(eur(sumBy(lohn, (d) => d.amount)))])}</tfoot></table>`;
   const zz = docs.filter((d) => (d.marks || []).includes('zuzahlung'));
   if (zz.length) h += `<h4>Zuzahlungen ${year}</h4><table class="rt"><tbody>${zz.map((d) => tr([esc(d.title) + sub(fmtDate(d.date)), R(eur(d.amount) || '–')])).join('')}</tbody><tfoot>${tr(['Summe', R(eur(sumBy(zz, (d) => d.amount)))])}</tfoot></table><p class="rnote">Belastungsgrenze: 2 % der jährlichen Bruttoeinnahmen zum Lebensunterhalt, bei chronischer Erkrankung 1 % (§ 62 SGB V). Darüber kann bei der Krankenkasse eine Befreiung beantragt werden.</p>`;
   if (contracts.length) {
@@ -2320,7 +2332,7 @@ function viewSettings() {
     <div class="small muted">Fällt ein Fristende auf Wochenende oder Feiertag, gilt der nächste Werktag (§ 193 BGB). Kündigungsstichtage werden auf den Werktag davor gelegt.</div></div>
   <div class="sec-h"><span>Texterkennung & Kamera</span></div>
   <div class="card pad">
-    <label class="toggle"><span class="tl">Dokument automatisch zuschneiden<small>Blatt im Foto erkennen, entzerren und nur das Dokument ablegen. Sonst wird auf den weißen Rahmen zugeschnitten.</small></span><span class="sw"><input type="checkbox" id="setCrop" ${S.settings.autoCrop !== false ? 'checked' : ''}><i></i></span></label>
+    <label class="toggle"><span class="tl">Dokument automatisch erkennen (Test)<small>Blatt im Kamerabild erkennen und entzerren. Aus: es wird auf den weißen Rahmen zugeschnitten. Auch direkt in der Kamera umschaltbar.</small></span><span class="sw"><input type="checkbox" id="setCrop" ${S.settings.autoCrop === true ? 'checked' : ''}><i></i></span></label>
     <label class="toggle"><span class="tl">Text automatisch erkennen<small>Für Suche und automatisches Ausfüllen. Läuft komplett auf dem Handy.</small></span><span class="sw"><input type="checkbox" id="setOcr" ${S.settings.ocr !== false ? 'checked' : ''}><i></i></span></label>
     <button class="btn sm" data-act="prepOcr">${icon('download')}Für Offline-Nutzung vorbereiten</button> <span class="small muted" id="ocrprep">${S.settings.vendorCached ? 'bereit' : ''}</span>
   </div>
@@ -2534,8 +2546,8 @@ async function openCamera() {
   if (isPreview || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $('#inCam').click(); return; }
   const v = document.createElement('div'); v.className = 'cam';
   v.innerHTML = `<video playsinline muted autoplay></video><div class="frame"></div><svg class="camq"><polygon></polygon></svg><div class="flash"></div>
-    <div class="cam-top"><button class="cbtn" data-c="x" aria-label="Schließen">${icon('x')}</button><span class="small" data-c="cnt"></span><button class="cbtn" data-c="torch" aria-label="Licht">${icon('zap')}</button></div>
-    <div class="hint">Brief im Rahmen ausrichten · mehrere Seiten nacheinander</div>
+    <div class="cam-top"><button class="cbtn" data-c="x" aria-label="Schließen">${icon('x')}</button><span class="small" data-c="cnt"></span><button class="camtog ${S.settings.autoCrop === true ? 'on' : ''}" data-c="detect" aria-label="Dokument automatisch erkennen">${icon('sparkle')}<span>Erkennen ${S.settings.autoCrop === true ? 'an' : 'aus'}</span></button><button class="cbtn" data-c="torch" aria-label="Licht">${icon('zap')}</button></div>
+    <div class="hint">${S.settings.autoCrop === true ? 'Brief im Rahmen ausrichten · mehrere Seiten nacheinander' : 'Brief im weißen Rahmen ausrichten – gespeichert wird nur der Rahmen'}</div>
     <div class="cam-bot"><button class="shots" data-c="shots" style="visibility:hidden" aria-label="Aufnahmen"><img alt=""><b>0</b></button><button class="shutter" data-c="snap" aria-label="Aufnehmen"></button><button class="done" data-c="done" style="visibility:hidden">Fertig</button></div>`;
   document.body.appendChild(v);
   const video = $('video', v); const shots = []; let stream = null, track = null, ic = null, torch = false, closed = false, busySnap = false; const urls = [];
@@ -2579,11 +2591,13 @@ async function openCamera() {
   const live = () => {
     if (closed) return;
     try {
-      if (video.videoWidth && S.settings.autoCrop !== false) {
+      if (video.videoWidth && S.settings.autoCrop === true) {
         const q = scanLive(video); const W = v.clientWidth, H = v.clientHeight; svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
         if (q) { seen++; const vw = video.videoWidth, vh = video.videoHeight; const sc = Math.max(W / vw, H / vh); const ox = (W - vw * sc) / 2, oy = (H - vh * sc) / 2; poly.setAttribute('points', q.map(([a, b]) => `${(ox + a * vw * sc).toFixed(1)},${(oy + b * vh * sc).toFixed(1)}`).join(' ')); } else seen = 0;
         const on = seen >= 2; svg.classList.toggle('on', on); v.classList.toggle('found', on);
         hintEl.textContent = on ? 'Dokument erkannt – wird automatisch zugeschnitten' : 'Brief im Rahmen ausrichten · mehrere Seiten nacheinander';
+      }
+      if (S.settings.autoCrop !== true) { svg.classList.remove('on'); v.classList.remove('found');
       }
     } catch (e) { console.warn(e); }
     setTimeout(live, 450);
@@ -2617,6 +2631,7 @@ async function openCamera() {
     const b = e.target.closest('[data-c]'); if (!b) return; const c = b.dataset.c;
     if (c === 'snap') snap();
     else if (c === 'done') finish(true);
+    else if (c === 'detect') { S.settings.autoCrop = S.settings.autoCrop !== true; saveSettings(); b.classList.toggle('on', S.settings.autoCrop); b.querySelector('span').textContent = 'Erkennen ' + (S.settings.autoCrop ? 'an' : 'aus'); if (!S.settings.autoCrop) { svg.classList.remove('on'); v.classList.remove('found'); hintEl.textContent = 'Brief im weißen Rahmen ausrichten – gespeichert wird nur der Rahmen'; } }
     else if (c === 'torch') { try { torch = !torch; await track.applyConstraints({ advanced: [{ torch }] }); b.classList.toggle('on', torch); } catch { toast('Licht nicht verfügbar'); } }
     else if (c === 'x') {
       if (!shots.length) { finish(false); return; }

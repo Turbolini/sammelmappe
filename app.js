@@ -1,6 +1,6 @@
 /* Sammelmappe – persönliche Dokumentenablage (läuft vollständig auf dem Gerät) */
 'use strict';
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 
 /* =========================================================================
    Hilfsfunktionen
@@ -604,6 +604,15 @@ function retentionOf(d) {
 }
 async function housekeeping() {
   let moved = 0;
+  if ((S.settings.docMig || 0) < 1) { // v2.4: Monat bei Abrechnungen nachtragen, doppelte Wörter im Titel entfernen
+    for (const d of S.docs) {
+      let ch = false; const ar = areaById(d.areaId); const sb = ar ? subOf(ar.area, d.subId) : null;
+      if (!d.periodFrom && d.ocr && (docType(d) === 'lohn' || (sb && sb.monthly))) { try { const o = analyzeText(d.ocr, { noTemplate: true }); if (o.period && o.period.from) { d.periodFrom = o.period.from; d.periodTo = o.period.to; ch = true; } } catch (e) { /* weiter */ } }
+      const t2 = (d.title || '').replace(/\b([\p{L}]{3,})(\s+\1)+\b/gu, '$1'); if (t2 !== (d.title || '')) { d.title = t2; ch = true; }
+      if (ch) await saveDoc(d);
+    }
+    S.settings.docMig = 1; saveSettings();
+  }
   for (const d of S.docs) { const al = MONEY_RULES[docType(d)]; if (!al || al.length !== 1 || al[0] === 'none' || d.mode === al[0] || d.amount == null) continue;
     d.mode = al[0]; if (!STATUS[d.mode].some((x) => x[0] === d.status)) d.status = docType(d) === 'lohn' ? 'erhalten' : STATUS[d.mode][0][0]; await saveDoc(d); }
   for (const d of S.docs) if (d.mode === 'pay' && d.status === 'lastschrift' && d.due && d.due < today() && docType(d) !== 'inkasso') { d.status = 'bezahlt'; d.doneDate = d.due; await saveDoc(d); }
@@ -1349,6 +1358,7 @@ async function render() {
     if (!S.structure.profiles && p0 !== 'structure') { html = viewWelcome(); welcome = true; }
     else if (!p0) { html = viewHome(); tab = 'home'; }
     else if (p0 === 'g') html = viewGroup(p1);
+    else if (p0 === 'a' && p2 === 'y' && parts[4] === 's') html = viewYearSub(p1, +p3, parts[5]);
     else if (p0 === 'a' && p2 === 'y') html = viewYear(p1, +p3);
     else if (p0 === 'a' && p2 === 's') html = viewSub(p1, p3);
     else if (p0 === 'a' && p2 === 'all') html = viewAreaAll(p1);
@@ -1405,6 +1415,23 @@ function docRow(d, o = {}) {
     <div class="dmain"><div class="dtitle">${esc(d.title || 'Ohne Titel')}</div><div class="dmeta">${esc(meta || dtLabel(docType(d)))}</div>${o.snippet ? `<div class="snip">${o.snippet}</div>` : ''}</div>
     <div class="dright">${d.amount != null ? `<div class="amt ${d.mode === 'credit' ? 'pos' : ''}">${d.mode === 'credit' ? '+' : ''}${eur(d.amount)}</div>` : ''}${statusPill(d)}</div></a>`;
 }
+/* Schlichte Ordnerzeile: Punkt (grün = Geld kam, rot = Geld geht ab, grau = ohne Geld) + kurze Bezeichnung */
+const moneyDot = (d) => (d.superseded || !d.mode || d.mode === 'none' ? 'n' : d.mode === 'pay' ? 'r' : 'g');
+function docLabel(d, year) {
+  const a = d.periodFrom, b = d.periodTo; const ar = areaById(d.areaId); const s = ar ? subOf(ar.area, d.subId) : null;
+  if (a && b && a.slice(0, 7) === b.slice(0, 7)) return a.slice(5, 7) + '/' + a.slice(0, 4);
+  if ((docType(d) === 'lohn' || (s && s.monthly)) && d.date && !a) return d.date.slice(5, 7) + '/' + d.date.slice(0, 4);
+  let t = d.title || dtLabel(docType(d));
+  if (year) t = t.split(' – ').filter((x) => x.trim() !== String(year)).join(' – ') || t;
+  return t;
+}
+const docSortKey = (d) => d.periodFrom || d.date || isoOf(new Date(d.created));
+function cleanRow(d, year) {
+  const lab = docLabel(d, year); const monthLike = /^\d\d\/\d{4}$/.test(lab);
+  const side = isOpen(d) ? '<span class="lo">offen</span>' : !monthLike && d.date ? `<span class="ld">${fmtDate(d.date).slice(0, 6)}</span>` : '';
+  return `<a class="lrow" href="#/d/${d.id}"><i class="dot ${moneyDot(d)}"></i><span class="ll">${esc(lab)}</span>${side}${icon('chevR', 'chev')}</a>`;
+}
+const cleanList = (docs, year) => (docs.length ? `<div class="card">${[...docs].sort((x, y) => docSortKey(y).localeCompare(docSortKey(x))).map((d) => cleanRow(d, year)).join('')}</div>` : `<div class="card"><div class="empty">${icon('folder')}Noch keine Dokumente</div></div>`);
 const docList = (docs, o) => (docs.length ? `<div class="card">${docs.map((d) => docRow(d, o)).join('')}</div>` : `<div class="card"><div class="empty">${icon('folder')}Noch keine Dokumente</div></div>`);
 function sumBy(docs, fn) { return docs.reduce((s, d) => s + (fn(d) || 0), 0); }
 function moneyStats(docs) {
@@ -1555,10 +1582,10 @@ function subSections(a, docs, withEmpty) {
   for (const s of a.subs) {
     const list = docs.filter((d) => d.subId === s.id).sort(byDateDesc);
     if (!list.length && !withEmpty) continue;
-    parts.push(`<div class="card"><div class="subh"><span>${esc(s.name)}</span><span class="c">${list.length}</span></div>${list.length ? list.map((d) => docRow(d)).join('') : '<div class="empty" style="padding:12px">Leer</div>'}</div>`);
+    parts.push(`<div class="card"><div class="subh"><span>${esc(s.name)}</span><span class="c">${list.length}</span></div>${list.length ? list.map((d) => cleanRow(d)).join('') : '<div class="empty" style="padding:12px">Leer</div>'}</div>`);
   }
   const rest = docs.filter((d) => !subOf(a, d.subId)).sort(byDateDesc);
-  if (rest.length) parts.push(`<div class="card"><div class="subh"><span>Ohne Unterpunkt</span><span class="c">${rest.length}</span></div>${rest.map((d) => docRow(d)).join('')}</div>`);
+  if (rest.length) parts.push(`<div class="card"><div class="subh"><span>Ohne Unterpunkt</span><span class="c">${rest.length}</span></div>${rest.map((d) => cleanRow(d)).join('')}</div>`);
   return parts.join('') || `<div class="card"><div class="empty">${icon('folder')}Noch keine Dokumente</div></div>`;
 }
 function fuelStats(docs) {
@@ -1588,10 +1615,21 @@ function statsCard(docs) {
 function viewYear(aid, y) {
   const ar = areaById(aid); if (!ar) return notFound();
   const { area: a, group: g } = ar; const docs = docsOfArea(a.id).filter((d) => docYear(d) === y);
-  return topbar(`${a.name} · ${y}`, { sub: g.name, ic: 'folderFill', col: g.color, fallback: '#/a/' + a.id }) +
-    `<div class="section" style="${cvars(g.color)}">${statsCard(docs)}
-    <div class="actions" style="margin:0 0 6px"><a class="btn sm soft" href="#/report/${y}/${a.id}">${icon('chart')}Jahresübersicht ${y}</a><button class="btn sm" data-act="capture" data-area="${a.id}" data-year="${y}">${icon('plus')}Dokument</button></div>
-    <div class="sec-h"><span>Unterpunkte</span></div>${subSections(a, docs, true)}</div>`;
+  const rows = a.subs.map((sb) => ({ id: sb.id, name: sb.name, list: docs.filter((d) => d.subId === sb.id) })).filter((x) => x.list.length);
+  const rest = docs.filter((d) => !subOf(a, d.subId)); if (rest.length) rows.push({ id: '-', name: 'Ohne Unterpunkt', list: rest });
+  const dots = (list) => ['g', 'r'].map((c) => (list.some((d) => moneyDot(d) === c) ? `<i class="dot ${c}"></i>` : '')).join('');
+  return topbar(String(y), { sub: a.name, ic: 'folderFill', col: g.color, fallback: '#/a/' + a.id }) +
+    `<div class="section" style="${cvars(g.color)}">
+    ${rows.length ? `<div class="card">${rows.map((x) => { const op = x.list.filter(isOpen).length; return `<a class="row tap" href="#/a/${a.id}/y/${y}/s/${x.id}"><div class="ics">${icon('folder')}</div><div class="rt"><div class="rn">${esc(x.name)}</div><div class="rs">${nDok(x.list.length)}${op ? ` · <b style="color:var(--warn)">${op} offen</b>` : ''}</div></div><span class="dots">${dots(x.list)}</span>${icon('chevR', 'chev')}</a>`; }).join('')}</div>` : `<div class="card"><div class="empty">${icon('folder')}In ${y} noch keine Dokumente</div></div>`}
+    <div class="lfoot"><button class="linkbtn" data-act="capture" data-area="${a.id}" data-year="${y}">${icon('plus')}Dokument</button>${docs.length ? `<a class="linkbtn" href="#/report/${y}/${a.id}">${icon('chart')}Jahresübersicht</a>` : ''}</div></div>`;
+}
+function viewYearSub(aid, y, sId) {
+  const ar = areaById(aid); if (!ar) return notFound();
+  const { area: a, group: g } = ar; const sb = sId === '-' ? null : subOf(a, sId);
+  const docs = docsOfArea(a.id).filter((d) => docYear(d) === y && (sb ? d.subId === sb.id : !subOf(a, d.subId)));
+  return topbar(sb ? sb.name : 'Ohne Unterpunkt', { sub: `${a.name} · ${y}`, ic: 'folder', col: g.color, fallback: `#/a/${a.id}/y/${y}` }) +
+    `<div class="section" style="${cvars(g.color)}">${cleanList(docs, y)}
+    <div class="lfoot"><button class="linkbtn" data-act="capture" data-area="${a.id}" data-year="${y}"${sb ? ` data-sub="${sb.id}"` : ''}>${icon('plus')}Dokument</button><span class="small muted legend"><i class="dot g"></i>Geld erhalten <i class="dot r"></i>Geld geht ab <i class="dot n"></i>ohne</span></div></div>`;
 }
 function viewSub(aid, sId) {
   const ar = areaById(aid); if (!ar) return notFound();
@@ -1600,12 +1638,12 @@ function viewSub(aid, sId) {
   const byY = new Map(); for (const d of docs) { const y = docYear(d) || 'Ohne Jahr'; if (!byY.has(y)) byY.set(y, []); byY.get(y).push(d); }
   return topbar(s.name, { sub: a.name, ic: 'folder', col: g.color, fallback: '#/a/' + a.id, actions: `<button class="iconbtn" data-act="editSub" data-a="${a.id}" data-s="${s.id}" aria-label="Bearbeiten">${icon('edit')}</button>` }) +
     `<div class="section" style="${cvars(g.color)}"><button class="btn soft block" data-act="capture" data-area="${a.id}" data-sub="${s.id}">${icon('plus')}Dokument hinzufügen</button>
-    ${docs.length ? [...byY.entries()].map(([y, list]) => `<div class="sec-h"><span>${y}</span><span>${list.length}</span></div>${docList(list)}`).join('') : `<div class="sec-h"></div>${docList([])}`}</div>`;
+    ${docs.length ? [...byY.entries()].map(([y, list]) => `<div class="sec-h"><span>${y}</span><span>${list.length}</span></div>${cleanList(list, y)}`).join('') : `<div class="sec-h"></div>${cleanList([])}`}</div>`;
 }
 function viewAreaAll(aid) {
   const ar = areaById(aid); if (!ar) return notFound();
   const docs = docsOfArea(aid).sort(byDateDesc);
-  return topbar('Alle Dokumente', { sub: ar.area.name, fallback: '#/a/' + aid }) + `<div class="section"><div class="sec-h"><span>${nDok(docs.length)}</span></div>${docList(docs)}</div>`;
+  return topbar('Alle Dokumente', { sub: ar.area.name, fallback: '#/a/' + aid }) + `<div class="section"><div class="sec-h"><span>${nDok(docs.length)}</span></div>${cleanList(docs)}</div>`;
 }
 function viewUnsorted() {
   const docs = S.docs.filter((d) => !areaById(d.areaId)).sort(byDateDesc);
@@ -1617,19 +1655,18 @@ const notFound = () => topbar('Nicht gefunden') + `<div class="section"><div cla
 async function viewDoc(id) {
   const d = S.docs.find((x) => x.id === id); if (!d) return notFound();
   const ar = areaById(d.areaId); const s = ar ? subOf(ar.area, d.subId) : null; const y = docYear(d); const dt = docType(d);
-  const crumbs = ar ? `<div class="crumbs"><a href="#/g/${ar.group.id}">${esc(ar.group.name)}</a><a href="#/a/${ar.area.id}">${esc(ar.area.name)}</a>${y ? `<a href="#/a/${ar.area.id}/y/${y}">${y}</a>` : ''}${s ? `<a href="#/a/${ar.area.id}/s/${s.id}">${esc(s.name)}</a>` : ''}</div>` : `<div class="crumbs"><a href="#/unsorted">Unsortiert</a></div>`;
-  const kv = [];
-  kv.push(['Dokumenttyp', esc(dtLabel(dt))]);
-  if (d.periodFrom && d.periodTo) kv.push(['Zeitraum', `${fmtDate(d.periodFrom)} – ${fmtDate(d.periodTo)}`]);
-  if (d.date) kv.push([d.kind === 'bescheid' ? 'Bescheiddatum' : 'Datum', fmtDate(d.date)]);
-  if (d.received) kv.push(['Eingegangen', fmtDate(d.received)]);
-  if (d.served) kv.push(['Zugestellt', fmtDate(d.served)]);
+  const kv = [], more = [];
+  if (d.periodFrom && d.periodTo) kv.push([dt === 'lohn' ? 'Monat' : 'Zeitraum', periodLabel(d) || `${fmtDate(d.periodFrom)} – ${fmtDate(d.periodTo)}`]);
+  if (d.date) kv.push(['Datum', fmtDate(d.date)]);
   if (d.sender) kv.push(['Absender', esc(d.sender)]);
-  if (d.ref) kv.push(['Aktenzeichen / Nr.', esc(d.ref)]);
-  for (const [k, v] of Object.entries(d.ids || {})) if (v && MASKED.has(k)) kv.push([esc(ID_NAMES[k] || k), esc(rxMask(k, v))]);
   for (const [k, v] of Object.entries(d.custom || {})) if (v) kv.push([esc(k), /^\d{4}-\d\d-\d\d$/.test(v) ? fmtDate(v) : esc(v)]);
+  more.push(['Art', esc(dtLabel(dt))]);
+  if (d.received) more.push(['Eingegangen', fmtDate(d.received)]);
+  if (d.served) more.push(['Zugestellt', fmtDate(d.served)]);
+  if (d.ref) more.push(['Aktenzeichen / Nr.', esc(d.ref)]);
+  for (const [k, v] of Object.entries(d.ids || {})) if (v && MASKED.has(k)) more.push([esc(ID_NAMES[k] || k), esc(rxMask(k, v))]);
   const marks = (d.marks || []).filter((k) => MARKS[k]);
-  let money = '';
+  let money = '', acts = '';
   if (d.mode && d.mode !== 'none') {
     const qa = [];
     if (d.mode === 'pay' && ['offen', 'lastschrift'].includes(d.status)) qa.push(['bezahlt', d.status === 'lastschrift' ? 'Abgebucht' : 'Als bezahlt markieren', 'check']);
@@ -1639,20 +1676,25 @@ async function viewDoc(id) {
     const rows = [];
     if (d.brutto != null) rows.push(['Brutto', eur(d.brutto)]);
     if (d.due) rows.push([d.mode === 'refund' ? 'Einreichen bis' : d.status === 'lastschrift' ? 'Abbuchung am' : d.mode === 'credit' ? 'Erwartet bis' : 'Fällig', fmtDate(d.due) + dueHint(d.due, isOpen(d))]);
-    if (d.dueNote) rows.push(['', `<span class="small muted">${esc(d.dueNote)}</span>`]);
     if (d.submitted) rows.push(['Eingereicht am', fmtDate(d.submitted)]);
     if (d.mode === 'refund' && d.refunded != null) rows.push(['Erstattet', eur(d.refunded)]);
-    if (d.doneDate) rows.push(['Erledigt am', fmtDate(d.doneDate)]);
-    money = `<div class="card pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><div class="small muted">${docType(d) === 'lohn' ? 'Auszahlung' + (d.periodFrom ? ' · ' + periodLabel(d) : '') : esc(MODE[d.mode])}</div><div class="bigamt ${d.mode === 'credit' ? 'pos' : ''}">${d.amount != null ? (d.mode === 'credit' ? '+' : '') + eur(d.amount) : '–'}</div></div>${statusPill(d)}</div>
-      ${d.status === 'lastschrift' ? `<div class="rnote">SEPA-Lastschrift: keine Überweisung nötig – auf Kontodeckung zum Abbuchungstag achten. Danach wird automatisch „Bezahlt“ gesetzt.</div>` : ''}
-      ${rows.length ? `<dl class="kv" style="margin-top:12px">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}
-      ${qa.length && !d.superseded ? `<div class="actions">${qa.map(([v, l, ic]) => `<button class="btn sm ${v === 'abgelehnt' ? 'danger' : 'soft'}" data-act="quick" data-id="${d.id}" data-v="${v}">${icon(ic)}${l}</button>`).join('')}</div>` : ''}
-      ${d.due && mainOpen(d) ? `<div class="actions">${calBtn(d, calType(d), d.due)}</div>` : ''}</div>`;
+    if (d.doneDate && d.mode !== 'credit') more.push(['Erledigt am', fmtDate(d.doneDate)]);
+    const sign = d.mode === 'pay' ? '−' : '+';
+    money = `<div class="sumamt"><i class="dot ${moneyDot(d)}"></i><span class="bigamt ${d.mode === 'pay' ? 'neg' : 'pos'}">${d.amount != null ? sign + ' ' + eur(d.amount) : '–'}</span><span class="small muted">${dt === 'lohn' ? 'Auszahlung' : esc(modeLabel(dt, d.mode))}</span>${statusPill(d)}</div>
+      ${d.status === 'lastschrift' ? `<div class="rnote">Wird per Lastschrift abgebucht, danach automatisch „Bezahlt“.</div>` : ''}
+`;
+    kv.unshift(...rows);
+    acts = `${qa.length && !d.superseded ? `<div class="actions">${qa.map(([v, l, ic]) => `<button class="btn sm ${v === 'abgelehnt' ? 'danger' : 'soft'}" data-act="quick" data-id="${d.id}" data-v="${v}">${icon(ic)}${l}</button>`).join('')}</div>` : ''}
+      ${d.due && mainOpen(d) ? `<div class="actions">${calBtn(d, calType(d), d.due)}</div>` : ''}`;
   }
   // Fristen aus dem Regelwerk
   const legal = docDeadlines(d, true).filter((x) => !['Termin', 'Rate fällig', 'Frist', 'Abbuchung', calType(d)].includes(x.type) && !(ar && (ar.area.fields || []).some((cf) => cf.name === x.type)));
   let fristen = '';
-  if (legal.length || (d.kind === 'bescheid' && d.appealWatch !== false)) {
+  const infoOnly = (x) => /Gewährleistung|Verjährung|Aufbewahr|Garantie/.test(x.type);
+  for (const x of legal.filter(infoOnly)) more.push([esc(x.type), fmtDate(x.date)]);
+  legal.splice(0, legal.length, ...legal.filter((x) => !infoOnly(x)));
+  const fristAktuell = legal.some((x) => x.date && x.date >= today()) || (d.kind === 'bescheid' && d.appealWatch !== false && !d.superseded && !d.reviewed && !d.appealFiled && (appealOf(d) || '') >= today());
+  if (fristAktuell) {
     const isB = d.kind === 'bescheid' && d.appealWatch !== false && !d.superseded;
     const st = d.appealFiled ? `<span class="pill rose">Einspruch/Widerspruch eingelegt${d.appealFiledDate ? ' am ' + fmtDate(d.appealFiledDate) : ''}</span>` : d.reviewed ? `<span class="pill ok">geprüft</span>` : isB ? '<span class="pill pur">Zu prüfen</span>' : '';
     fristen = `<div class="card pad"><div class="cardh">${icon('clock')}Fristen ${st}</div>${legal.map((x) => dlRow(x, true)).join('') || '<div class="small muted">Für die Berechnung fehlt das Datum des Schreibens.</div>'}
@@ -1689,7 +1731,7 @@ async function viewDoc(id) {
   // Vorgang (Verknüpfungen in beide Richtungen)
   const linked = [...new Set([...(d.links || []), ...S.docs.filter((x) => (x.links || []).includes(d.id)).map((x) => x.id)])].map((lid) => S.docs.find((x) => x.id === lid)).filter(Boolean);
   const sup = d.superseded ? S.docs.find((x) => x.id === d.superseded) : null;
-  const vorgang = linked.length ? `<div class="card"><div class="subh">Vorgang<span class="c">${linked.length + 1} Dokumente</span></div>${sup ? `<div class="rnote" style="padding:10px 15px 0">Ersetzt durch „${esc(sup.title)}“ – nur das neueste Dokument zählt für Beträge und Fristen.</div>` : ''}${linked.sort(byDateDesc).map((x) => docRow(x, { showArea: true })).join('')}</div>` : '';
+  const vorgang = linked.length ? `<div class="card"><div class="subh">Gehört zusammen mit<span class="c">${linked.length}</span></div>${sup ? `<div class="rnote" style="padding:10px 15px 0">Ersetzt durch „${esc(sup.title)}“ – nur das neueste Dokument zählt.</div>` : ''}${linked.sort(byDateDesc).map((x) => cleanRow(x)).join('')}</div>` : '';
   // Aufbewahrung
   const ret = retentionAdvice(d);
   const keepCard = (() => {
@@ -1705,20 +1747,24 @@ async function viewDoc(id) {
       ${over && !d.keep ? `<div class="actions"><button class="btn sm danger" data-act="cleanDel" data-id="${d.id}">${icon('trash')}Löschen</button><button class="btn sm" data-act="cleanKeep" data-id="${d.id}">${icon('star')}Behalten</button></div>` : ''}</div>`;
   })();
   const pages = (d.files || []).map((fid, i) => `<div class="pg" data-file="${fid}" data-i="${i}"><span class="spin"></span></div>`).join('');
-  return topbar(d.title || 'Dokument', { sub: dtLabel(dt), fallback: ar ? '#/a/' + ar.area.id : '#/',
+  const back = ar ? (y && ar.area.useYears ? `#/a/${ar.area.id}/y/${y}/s/${s ? s.id : '-'}` : '#/a/' + ar.area.id) : '#/';
+  const tagsHtml = marks.length || d.tax || (d.tags || []).length ? `<div class="tags" style="margin:10px 0 0">${marks.map((k) => `<span class="tg plain mkp">${esc(MARKS[k].label)}</span>`).join('')}${d.tax && !marksTax(marks) ? '<span class="tg plain mkp">Steuerrelevant</span>' : ''}${(d.tags || []).map((t) => `<span class="tg plain">${esc(t)}</span>`).join('')}</div>` : '';
+  return topbar(docLabel(d) , { sub: dtLabel(dt).split(' (')[0], fallback: back,
     actions: `<button class="iconbtn" data-act="go" data-h="#/edit/${d.id}" aria-label="Bearbeiten">${icon('edit')}</button><button class="iconbtn" data-act="docMenu" data-id="${d.id}" aria-label="Mehr">${icon('more')}</button>` }) +
     (pages ? `<div class="pager" id="pager">${pages}</div>` : '') +
     `<div class="section">
-      <div class="card pad">${crumbs}<div style="font-weight:800;font-size:20px;margin:12px 0 10px;letter-spacing:-.01em">${esc(d.title || 'Ohne Titel')}</div><dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
-      ${marks.length || d.tax ? `<div class="tags" style="margin:12px 0 0">${marks.map((k) => `<span class="tg plain mkp">${esc(MARKS[k].label)}</span>`).join('')}${d.tax && !marksTax(marks) ? '<span class="tg plain mkp">Steuerrelevant</span>' : ''}</div>` : ''}
-      ${(d.tags || []).length ? `<div class="tags" style="margin:10px 0 0">${d.tags.map((t) => `<span class="tg plain">${esc(t)}</span>`).join('')}</div>` : ''}</div>
-      ${money}${fristen}${extra}${contract}${vorgang}
+      <div class="card pad sumcard"><div class="sumt">${esc(d.title || 'Ohne Titel')}</div>${money}
+      ${kv.length ? `<dl class="kv" style="margin-top:10px">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}${acts}</div>
+      ${fristen}${extra}${contract}
       ${d.note ? `<div class="card pad"><div class="small muted" style="margin-bottom:6px">Notiz</div><div style="white-space:pre-wrap">${esc(d.note)}</div></div>` : ''}
-      ${keepCard}
-      ${(d.hits || []).length ? `<div class="card pad"><details class="ocr"><summary>${icon('sparkle')}Warum so eingeordnet?</summary><div class="tags" style="margin-top:10px">${d.hits.map((h) => `<span class="tg plain">${esc(h)}</span>`).join('')}</div>${d.conf ? `<div class="small muted">Konfidenz Typ ${Math.round((d.conf.type || 0) * 100)} % · Bereich ${Math.round((d.conf.area || 0) * 100)} %</div>` : ''}</details></div>` : ''}
-      ${(d.files || []).length ? `<div class="card pad"><details class="ocr"><summary>${icon('text')}Erkannter Text <span class="small muted">${d.ocrState === 'pending' ? '(wird erkannt …)' : d.ocrState === 'off' ? '(Texterkennung aus)' : d.ocr ? '' : '(kein Text)'}</span></summary><pre>${esc(d.ocr || '–')}</pre>
-        <div class="actions"><button class="btn sm" data-act="reocr" data-id="${d.id}">${icon('rotate')}Text neu erkennen</button></div></details></div>` : ''}
-      <p class="small muted tc">Erstellt ${new Date(d.created).toLocaleDateString('de-DE')} · geändert ${new Date(d.updated || d.created).toLocaleDateString('de-DE')}</p>
+      <div class="card pad"><details class="ocr"><summary>${icon('more')}Weitere Angaben</summary>
+        <dl class="kv" style="margin-top:10px">${more.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${tagsHtml}
+        ${(d.hits || []).length ? `<div class="small muted" style="margin-top:12px">Eingeordnet wegen</div><div class="tags" style="margin-top:6px">${d.hits.map((h) => `<span class="tg plain">${esc(h)}</span>`).join('')}</div>` : ''}
+        ${(d.files || []).length ? `<div class="small muted" style="margin-top:12px">Erkannter Text ${d.ocrState === 'pending' ? '(wird erkannt …)' : d.ocrState === 'off' ? '(Texterkennung aus)' : d.ocr ? '' : '(kein Text)'}</div><pre>${esc(d.ocr || '–')}</pre><div class="actions"><button class="btn sm" data-act="reocr" data-id="${d.id}">${icon('rotate')}Text neu erkennen</button></div>` : ''}
+        ${keepCard ? `<div class="inner-keep">${keepCard}</div>` : ''}
+        <p class="small muted" style="margin-top:12px">Erstellt ${new Date(d.created).toLocaleDateString('de-DE')} · geändert ${new Date(d.updated || d.created).toLocaleDateString('de-DE')}</p>
+      </details></div>
+      ${vorgang}
     </div>`;
 }
 /* Aufbewahrungsempfehlung (Pflicht/Empfehlung) – Steuerbelege bis der Steuerbescheid des Jahres bestandskräftig ist */

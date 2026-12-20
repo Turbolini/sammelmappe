@@ -1,6 +1,6 @@
 /* Sammelmappe – persönliche Dokumentenablage (läuft vollständig auf dem Gerät) */
 'use strict';
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 
 /* =========================================================================
    Hilfsfunktionen
@@ -602,6 +602,23 @@ function retentionOf(d) {
   const base = d.apptDate || d.date || isoOf(new Date(d.created));
   return { months: m, base, until: addMonths(base, m) };
 }
+/* Einmalig: Seitenaufbau aus bereits abgelegten Dokumenten lernen (Lohn/Bezüge, Monatsordner, Dokumente mit Betrag) */
+async function learnFromExisting() {
+  if ((S.settings.layMig || 0) >= 1 || S.settings.ocr === false) return;
+  S.settings.layMig = 1; await saveSettings();
+  const cand = S.docs.filter((d) => !d.superseded && d.areaId && (d.files || []).length && (docType(d) === 'lohn' || (d.amount != null && d.mode && d.mode !== 'none')))
+    .sort((a, b) => (docType(b) === 'lohn') - (docType(a) === 'lohn') || (b.created || 0) - (a.created || 0)).slice(0, 30);
+  for (const d of cand) {
+    const r = await DB.get('files', d.files[0]); if (!r || !r.blob) continue;
+    if (r.words && r.dim) { learnLayout(d, r.words, r.dim); continue; }
+    if (!isImg(r.type) && r.type !== 'application/pdf') continue;
+    ocrEnqueue({
+      low: true,
+      run: async () => { const pg = { blob: r.blob, type: r.type }; await textForPage(pg, 0); return pg; },
+      done: async (pg) => { if (!pg.words || !pg.dim) return; const r2 = await DB.get('files', r.id); if (r2) { r2.words = packWords(pg.words); r2.dim = pg.dim; await DB.put('files', r2); } const d2 = S.docs.find((x) => x.id === d.id); if (d2) learnLayout(d2, pg.words, pg.dim); },
+    });
+  }
+}
 async function housekeeping() {
   let moved = 0;
   if ((S.settings.docMig || 0) < 1) { // v2.4: Monat bei Abrechnungen nachtragen, doppelte Wörter im Titel entfernen
@@ -704,7 +721,7 @@ async function pdfThumb(blob) {
   try { const c = await pdfRenderPage(pdf, 1, 360); return { thumb: await canvasBlob(c, 'image/jpeg', 0.75), pages: pdf.numPages }; }
   finally { pdf.destroy(); }
 }
-async function pdfText(blob, variant = 0) {
+async function pdfText(blob, variant = 0, sink = null) {
   const pdf = await pdfOpen(blob); const out = [];
   try {
     for (let i = 1; i <= Math.min(pdf.numPages, 30); i++) {
@@ -714,9 +731,9 @@ async function pdfText(blob, variant = 0) {
       try {
         const vh = p.getViewport({ scale: 1 }).height;
         const ws = tc.items.filter((it) => it.str && it.str.trim()).map((it) => { const h = Math.hypot(it.transform[2], it.transform[3]) || it.height || 10; const x0 = it.transform[4], y1 = vh - it.transform[5]; return { text: it.str, conf: 99, x0, x1: x0 + (it.width || it.str.length * h * 0.5), y0: y1 - h, y1 }; });
-        if (ws.length > 3) t = layoutText(ws);
+        if (ws.length > 3) { t = layoutText(ws); if (sink && i === 1) { sink.words = ws.map(({ text, x0, y0, x1, y1 }) => ({ text, conf: 99, x0, y0, x1, y1 })); sink.dim = { w: p.getViewport({ scale: 1 }).width, h: vh }; } }
       } catch (e) { console.warn('PDF-Layout', e); }
-      if (t.replace(/\s/g, '').length < 40 && i <= 10 && S.settings.ocr !== false) t = (await ocrCanvasW(await ocrPrep(await pdfRenderPage(pdf, i, 2600), variant), variant ? { local: true, thorough: true } : {})).text;
+      if (t.replace(/\s/g, '').length < 40 && i <= 10 && S.settings.ocr !== false) { const cv = await ocrPrep(await pdfRenderPage(pdf, i, 2600), variant); const r = await ocrCanvasW(cv, variant ? { local: true, thorough: true } : {}); t = r.text; if (sink && i === 1 && r.words) { sink.words = r.words; sink.dim = { w: cv.width, h: cv.height }; } }
       out.push(t);
     }
   } finally { pdf.destroy(); }
@@ -893,8 +910,19 @@ async function googleOcrAvailable() {
   return GOCR;
 }
 async function googleOcr(canvas) {
-  const r = await new TextDetector().detect(canvas);
-  return layoutText(r.map((t) => ({ text: t.rawValue || '', conf: 90, x0: t.boundingBox.x, y0: t.boundingBox.y, x1: t.boundingBox.x + t.boundingBox.width, y1: t.boundingBox.y + t.boundingBox.height })));
+  // Chrome auf Android liefert ganze Textblöcke (z. B. die komplette Spalte „Bezeichnung“ und die Spalte „Betrag“ getrennt).
+  // Darum: Block in Zeilen teilen (gleichmäßige Höhe), Zeile in Wörter (Breite nach Zeichenzahl, Zahlen rechtsbündig) → Zeilen später nach Lage wieder zusammensetzen.
+  const r = await new TextDetector().detect(canvas); const words = [];
+  for (const t of r) {
+    const ls = String(t.rawValue || '').split(/\n/).map((x) => x.trim()).filter(Boolean); if (!ls.length) continue;
+    const bb = t.boundingBox; const lh = bb.height / ls.length; const maxLen = Math.max(...ls.map((x) => x.length)); const cw = bb.width / Math.max(1, maxLen);
+    ls.forEach((ln, i) => {
+      const y0 = bb.y + i * lh, y1 = y0 + lh * 0.92; const numeric = /^[-−\d.,\s€%/]+$/.test(ln) || /\d,\d\d\s*(?:€|eur)?$/i.test(ln) && ln.length < maxLen * 0.6;
+      let x = numeric ? bb.x + bb.width - ln.length * cw : bb.x;
+      for (const tk of ln.split(/\s+/)) { const w = tk.length * cw; words.push({ text: tk, conf: 90, x0: x, x1: x + w, y0, y1 }); x += w + cw; }
+    });
+  }
+  return { text: layoutText(words), words };
 }
 /* ---------- Gesamter Ablauf für ein Bild ---------- */
 const wordsOf = (data) => { const out = []; for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const w of l.words || []) out.push({ text: w.text, conf: w.confidence, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }); return out; };
@@ -919,7 +947,7 @@ async function ocrCanvas(c) { return (await ocrCanvasW(c)).text; }
 async function ocrCanvasW(c, opt = {}) {
   const eng = S.settings.ocrEngine || 'auto';
   if (!opt.local && eng !== 'local' && await googleOcrAvailable()) {
-    try { const t = await googleOcr(c); if (t.replace(/\s/g, '').length > 30) { OCRQ.engine = 'google'; return { text: applyLearnedFixes(fixNumbers(t)), words: null, engine: 'google' }; } } catch (e) { console.warn('Google-OCR', e); }
+    try { const g = await googleOcr(c); if (g.text.replace(/\s/g, '').length > 30) { OCRQ.engine = 'google'; return { text: applyLearnedFixes(fixNumbers(g.text)), words: g.words.map(({ text, conf, x0, y0, x1, y1 }) => ({ text, conf, x0, y0, x1, y1 })), engine: 'google' }; } } catch (e) { console.warn('Google-OCR', e); }
   }
   OCRQ.engine = 'local';
   const w = await ocrWorker(); const thorough = opt.thorough || S.settings.ocrMode !== 'fast';
@@ -957,18 +985,24 @@ async function ocrCanvasW(c, opt = {}) {
 async function ocrImageBlob(blob) { return ocrCanvas(await ocrPrep(blob)); }
 /* Text einer Formularseite; variant > 0 = „Nochmal lesen“ (andere Bildaufbereitung, alle Durchgänge, Abgleich mit vorigem Ergebnis) */
 /* Wie viel Verwertbares steckt in einem gelesenen Text? (Art, Betrag, Datum, Absender, Zeitraum, Lohnwerte) */
-function textQuality(t) {
+function textQuality(t, ret) {
   if (!t || t.replace(/\s/g, '').length < 15) return 0;
   let o; try { o = analyzeText(t, { noTemplate: true, noLearn: true }); } catch { return 0; }
+  if (ret) ret.o = o;
   const amts = (t.match(/\d{1,3}(?:\.\d{3})*,\d{2}/g) || []).length;
   return (o.typeConf || 0) * 4 + (o.amount != null ? 2 : 0) + (o.date ? 1 : 0) + (o.sender ? 1 : 0) + (o.period ? 1 : 0) + (o.lohn ? (o.lohn.brutto ? 1.5 : 0) + (o.lohn.payout ? 1.5 : 0) : 0) + ((o.areaConf || 0) >= AUTO_K ? 1 : 0) + Math.min(3, amts * 0.15);
 }
 async function textForPage(p, variant = 0) {
-  if (p.type === 'application/pdf') { const t = await pdfText(p.blob, variant); return variant && p.prevText && textQuality(p.prevText) > textQuality(t) ? p.prevText : t; }
+  if (p.type === 'application/pdf') { const sink = {}; const t = await pdfText(p.blob, variant, sink); if (sink.words) { p.words = sink.words; p.dim = sink.dim; p.wordsEngine = 'pdf'; } return variant && p.prevText && textQuality(p.prevText) > textQuality(t) ? p.prevText : t; }
   if (!isImg(p.type)) return /^text\//.test(p.type || '') ? p.blob.text() : '';
   if (!variant) {
-    const c = await ocrPrep(p.blob, 0); const r = await ocrCanvasW(c); p.lowRes = c.srcPx < 1.4e6;
-    p.words = r.words; p.wordsEngine = r.engine; p.wordsW = c.width; return r.text;
+    const c = await ocrPrep(p.blob, 0); let r = await ocrCanvasW(c); p.lowRes = c.srcPx < 1.4e6;
+    if (r.engine === 'google') {
+      // Google-Ergebnis gegenprüfen: fehlen Beträge, obwohl offensichtlich Geld im Dokument steht → zusätzlich lokal lesen, das bessere gewinnt
+      const g = {}; const qg = textQuality(r.text, g); const o = g.o || {};
+      if ((o.amount == null && /betrag|brutto|netto|summe|eur\b|€/i.test(r.text)) || (o.typeConf || 0) < 0.5) { const l = await ocrCanvasW(c, { local: true }); if (textQuality(l.text) > qg) r = l; }
+    }
+    p.words = r.words; p.wordsEngine = r.engine; p.wordsW = c.width; p.dim = { w: c.width, h: c.height }; return r.text;
   }
   // Nochmal lesen: zwei Aufbereitungen (normal + kräftiger Kontrast), alle Durchgänge, Wort-für-Wort-Abstimmung mit dem bisherigen Ergebnis
   let words = p.wordsEngine === 'local' ? (p.words || []).map((x) => ({ ...x })) : [], w0 = p.wordsW, text = '';
@@ -977,7 +1011,7 @@ async function textForPage(p, variant = 0) {
     const r = await ocrCanvasW(c, { local: true, thorough: true, prev: w0 === c.width ? words : null });
     words = r.words; w0 = c.width; text = r.text;
   }
-  p.words = words; p.wordsEngine = 'local'; p.wordsW = w0;
+  p.words = words; p.wordsEngine = 'local'; p.wordsW = w0; p.dim = { w: w0, h: Math.round(w0 * (p.dim ? p.dim.h / p.dim.w : 1.414)) };
   // nie schlechter als vorher: die Lesung mit mehr erkannten Angaben gewinnt
   return p.prevText && textQuality(p.prevText) > textQuality(text) ? p.prevText : text;
 }
@@ -986,15 +1020,15 @@ function ocrEnqueue(job) { OCRQ.q.push(job); updateOcrUi(); runOcrQueue(); }
 async function runOcrQueue() {
   if (OCRQ.busy) return; OCRQ.busy = true;
   while (OCRQ.q.length) {
-    const job = OCRQ.q.shift(); OCRQ.progress = 0; updateOcrUi();
+    const hi = OCRQ.q.findIndex((j) => !j.low); const job = hi >= 0 ? OCRQ.q.splice(hi, 1)[0] : OCRQ.q.shift(); OCRQ.cur = job; OCRQ.progress = 0; updateOcrUi();
     try { const t = await job.run(); await job.done(t); } catch (e) { console.warn('OCR', e); if (job.fail) job.fail(e); }
   }
-  OCRQ.busy = false; updateOcrUi();
+  OCRQ.busy = false; OCRQ.cur = null; updateOcrUi();
 }
 function updateOcrUi() {
   let el = $('#ocrpill');
-  const n = OCRQ.q.length + (OCRQ.busy ? 1 : 0);
-  if (!n) { if (el) el.remove(); return; }
+  const n = OCRQ.q.filter((j) => !j.low).length + (OCRQ.busy && !(OCRQ.cur && OCRQ.cur.low) ? 1 : 0);
+  if (!n) { if (el) el.remove(); const st0 = $('#ocrstate'); if (st0) st0.innerHTML = ocrStateHtml(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'ocrpill'; el.className = 'ocrpill'; document.body.appendChild(el); }
   el.innerHTML = `<span class="spin"></span>Text wird erkannt${OCRQ.progress ? ' ' + Math.round(OCRQ.progress * 100) + ' %' : ' …'}${n > 1 ? ` · noch ${n}` : ''}`;
   const st = $('#ocrstate'); if (st) st.innerHTML = ocrStateHtml();
@@ -1031,6 +1065,120 @@ async function resumePendingOcr() {
     }
   }
 }
+
+/* =========================================================================
+   Optischer Aufbau-Vergleich: Ist dieser Dokumentaufbau schon bekannt? Wenn ja, Werte an der gelernten Stelle lesen.
+   Fingerabdruck = Lage der festen Beschriftungen (Wörter ohne Zahlen) auf der Seite, relativ zur Seitengröße.
+   Abgleich gleicht Verschiebung und Zoom eines Fotos aus (je Achse Faktor + Versatz, Ausreißer werden verworfen).
+   ========================================================================= */
+const sqz = (s) => norm(s).replace(/ue/g, 'u').replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/[^a-z0-9]/g, '');
+const wcen = (w, dim) => ({ x: (w.x0 + w.x1) / 2 / dim.w, y: (w.y0 + w.y1) / 2 / dim.h });
+const medianOf = (a) => { const v = [...a].sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : 0; };
+function anchorsOf(words, dim) {
+  const out = [];
+  for (const w of words || []) { const t = String(w.text || '').trim(); if (!/[A-Za-zÄÖÜäöüß]{4,}/.test(t) || t.replace(/\D/g, '').length > 2) continue; const k = sqz(t); if (k.length < 4) continue; const c = wcen(w, dim); out.push([k, +c.x.toFixed(4), +c.y.toFixed(4)]); }
+  out.sort((a, b) => a[2] - b[2] || a[1] - b[1]); return out.slice(0, 180);
+}
+function fitAxis(P) { const n = P.length; let mo = 0, mn = 0; for (const [o, v] of P) { mo += o; mn += v; } mo /= n; mn /= n; let cv = 0, vr = 0; for (const [o, v] of P) { cv += (o - mo) * (v - mn); vr += (o - mo) ** 2; } let k = vr > 1e-5 ? cv / vr : 1; if (k < 0.6 || k > 1.6) k = 1; return [k, mn - k * mo]; }
+function alignLayout(fp, an) {
+  const map = new Map(); for (const a of an) { if (!map.has(a[0])) map.set(a[0], []); map.get(a[0]).push(a); }
+  const cnt = new Map(); for (const f of fp) cnt.set(f[0], (cnt.get(f[0]) || 0) + 1);
+  const uniq = []; for (const f of fp) { const c = map.get(f[0]); if (c && c.length === 1 && cnt.get(f[0]) === 1) uniq.push([f, c[0]]); }
+  if (uniq.length < 4) return null;
+  let T = { sx: 1, tx: medianOf(uniq.map(([f, c]) => c[1] - f[1])), sy: 1, ty: medianOf(uniq.map(([f, c]) => c[2] - f[2])), n: 0 };
+  for (let it = 0; it < 3; it++) {
+    const P = [];
+    for (const f of fp) { const c = map.get(f[0]); if (!c) continue; const ex = T.sx * f[1] + T.tx, ey = T.sy * f[2] + T.ty; let b = null, bd = 9; for (const x of c) { const d = Math.hypot(x[1] - ex, x[2] - ey); if (d < bd) { bd = d; b = x; } } if (bd < [0.09, 0.04, 0.025][it]) P.push([f, b]); }
+    if (P.length < 4) return null;
+    const [sx, tx] = fitAxis(P.map(([f, c]) => [f[1], c[1]])); const [sy, ty] = fitAxis(P.map(([f, c]) => [f[2], c[2]]));
+    T = { sx, tx, sy, ty, n: P.length };
+  }
+  return T;
+}
+function layoutMatch(lay) {
+  if (!lay || !lay.words || !lay.dim || !lay.words.length) return null;
+  const an = anchorsOf(lay.words, lay.dim); if (an.length < 10) return null;
+  let best = null;
+  for (const L of S.learn.lay || []) {
+    if (L.a && !areaById(L.a)) continue;
+    const T = alignLayout(L.fp, an); if (!T) continue;
+    const sim = T.n / Math.min(L.fp.length, an.length);
+    if (T.n >= 8 && sim >= 0.42 && (!best || sim > best.sim)) best = { L, T, sim };
+  }
+  return best;
+}
+/* Werte aus Wörtern lesen */
+const MON_AB = { jan: 1, feb: 2, mar: 3, maer: 3, apr: 4, mai: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, okt: 10, nov: 11, dez: 12 };
+function monthOf(str) {
+  const n = norm(str);
+  let m = n.match(/(?<![\d.])(0?[1-9]|1[0-2])\s?[\/.-]\s?(20\d\d)(?![\d.])/); if (m) return `${m[2]}-${pad(+m[1])}`;
+  m = n.match(new RegExp(`(${MONTH_RE})\\.?\\s*(20\\d\\d)`)); if (m) return `${m[2]}-${pad(MONTHS[m[1]])}`;
+  m = n.match(/\b(jan|feb|maer|mar|apr|mai|jun|jul|aug|sept|sep|okt|nov|dez)\.?\s*(20\d\d)/); if (m) return `${m[2]}-${pad(MON_AB[m[1]])}`;
+  m = n.match(/(?<![\d.])(20\d\d)\s?[\/-]\s?(0?[1-9]|1[0-2])(?![\d.])/); if (m) return `${m[1]}-${pad(+m[2])}`;
+  m = n.match(/\b(jan|feb|maer|mar|apr|mai|jun|jul|aug|sept|sep|okt|nov|dez)[a-z]*\.?\s?[\/.'-]?\s?(\d\d)(?!\d)/); if (m) return `20${m[2]}-${pad(MON_AB[m[1]])}`;
+  m = n.match(/(?<![\d.\/])(0?[1-9]|1[0-2])\s?\/\s?(\d\d)(?![\d.\/])/); if (m) return `20${m[2]}-${pad(+m[1])}`;
+  return null;
+}
+const amtOf = (str) => { const t = fixNumbers(String(str || '').replace(/\s+/g, '').replace(/(?:€|EUR)$/i, '')).match(/\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}/); return t ? parseAmount(t[0]) : null; };
+function lineGroups(words) {
+  const ws = [...(words || [])].filter((w) => w.text && w.text.trim()).map((w) => ({ ...w, yc: (w.y0 + w.y1) / 2, h: Math.max(3, w.y1 - w.y0) })).sort((a, b) => a.yc - b.yc);
+  const L = []; for (const w of ws) { const l = L.find((x) => Math.abs(x.yc - w.yc) < 0.55 * Math.max(x.h, w.h)); if (l) { l.ws.push(w); l.yc = (l.yc * (l.ws.length - 1) + w.yc) / l.ws.length; } else L.push({ ws: [w], yc: w.yc, h: w.h }); }
+  for (const l of L) l.ws.sort((a, b) => a.x0 - b.x0); return L;
+}
+const LAB_PREF = { amount: ['uberweis', 'auszahl', 'zahlbetrag', 'gesamtbetrag', 'netto', 'rechnungsbetrag', 'endbetrag', 'summe'], brutto: ['brutto'], month: ['abrechnungsmonat', 'monat', 'zeitraum', 'periode', 'bezuge', 'fur'] };
+/* Wo steht ein (von dir bestätigter) Wert auf der Seite? */
+function locateValue(words, dim, key, val) {
+  const want = key === 'month' ? val : Math.round(val * 100); const out = [];
+  for (const l of lineGroups(words)) {
+    for (let i = 0; i < l.ws.length; i++) for (let k = 1; k <= 3 && i + k <= l.ws.length; k++) {
+      const seq = l.ws.slice(i, i + k); const txt = seq.map((w) => w.text).join(key === 'month' ? ' ' : '');
+      let score = 0;
+      if (key === 'month') { if (monthOf(txt) === want) score = 10 - k; }
+      else { const a = amtOf(txt); if (a != null && Math.round(a * 100) === want) score = 10 - k; else if (k === 1 && /[.,]/.test(txt)) { const dg = txt.replace(/\D/g, ''); if (dg.length >= 3 && levDist(dg, String(want)) <= 1) score = 5; } }
+      if (!score) continue;
+      const left = sqz(l.ws.slice(0, i).map((w) => w.text).join(' '));
+      const pi = LAB_PREF[key].findIndex((x) => left.includes(x)); if (pi >= 0) score += 20 - pi;
+      const x0 = Math.min(...seq.map((w) => w.x0)), x1 = Math.max(...seq.map((w) => w.x1)), y0 = Math.min(...seq.map((w) => w.y0)), y1 = Math.max(...seq.map((w) => w.y1));
+      out.push({ score: score - i * 0.01, b: [x0 / dim.w, y0 / dim.h, x1 / dim.w, y1 / dim.h].map((v) => +v.toFixed(4)), lab: left.slice(-24) });
+      break;
+    }
+  }
+  out.sort((a, b) => b.score - a.score); return out[0] || null;
+}
+/* An der gelernten Stelle lesen */
+function readAt(words, dim, f, T, key) {
+  const box = [T.sx * f.b[0] + T.tx, T.sy * f.b[1] + T.ty, T.sx * f.b[2] + T.tx, T.sy * f.b[3] + T.ty];
+  const parse = (txt) => (key === 'month' ? monthOf(txt) : amtOf(txt));
+  for (const pd of [0.006, 0.018]) {
+    const ws = words.filter((w) => { const c = wcen(w, dim); return c.x >= box[0] - pd * 2 && c.x <= box[2] + pd * 2 && c.y >= box[1] - pd && c.y <= box[3] + pd; }).sort((a, b) => a.x0 - b.x0);
+    const v = ws.length ? parse(ws.map((w) => w.text).join(key === 'month' ? ' ' : '')) : null; if (v != null) return { v, box };
+  }
+  // gleiche Zeile über die gelernte Beschriftung suchen
+  if (f.lab) for (const l of lineGroups(words)) { const lt = sqz(l.ws.map((w) => w.text).join(' ')); if (!lt.includes(f.lab.slice(-10))) continue; const cy = l.yc / dim.h; if (Math.abs(cy - (box[1] + box[3]) / 2) > 0.06) continue; for (const w of l.ws) { const c = wcen(w, dim); if (c.x < box[0] - 0.05) continue; const v = parse(w.text); if (v != null) return { v, box }; } }
+  return { v: null, box };
+}
+/* Lernen beim Speichern: Fingerabdruck + Stellen von Monat, Brutto, Betrag (deine Korrekturen zählen) */
+function learnLayout(doc, words, dim) {
+  if (!words || !dim || !words.length || !doc.areaId) return;
+  const an = anchorsOf(words, dim); if (an.length < 10) return;
+  const ty = docType(doc); const monthly = ty === 'lohn' || (() => { const ar = areaById(doc.areaId); const sb = ar ? subOf(ar.area, doc.subId) : null; return !!(sb && sb.monthly); })();
+  const f = {};
+  if (doc.amount != null && doc.mode && doc.mode !== 'none') { const r = locateValue(words, dim, 'amount', doc.amount); if (r) f.amount = r; }
+  if (ty === 'lohn' && doc.brutto) { const r = locateValue(words, dim, 'brutto', doc.brutto); if (r) f.brutto = r; }
+  if (monthly && doc.periodFrom) { const r = locateValue(words, dim, 'month', doc.periodFrom.slice(0, 7)); if (r) f.month = r; }
+  const list = (S.learn.lay ||= []);
+  let hit = null, hs = 0, hT = null; for (const L of list) { const T = alignLayout(L.fp, an); if (!T) continue; const sim = T.n / Math.min(L.fp.length, an.length); if (T.n >= 8 && sim >= 0.5 && sim > hs) { hs = sim; hit = L; hT = T; } }
+  const pick = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { b: v.b, lab: v.lab }]));
+  if (hit) {
+    // ältere Stellen in den neuen Seitenrahmen umrechnen, neue (bestätigte) Stellen haben Vorrang
+    const mv = (b) => [hT.sx * b[0] + hT.tx, hT.sy * b[1] + hT.ty, hT.sx * b[2] + hT.tx, hT.sy * b[3] + hT.ty].map((v) => +v.toFixed(4));
+    const old = Object.fromEntries(Object.entries(hit.f || {}).map(([k, v]) => [k, { b: mv(v.b), lab: v.lab }]));
+    Object.assign(hit, { fp: an, f: { ...old, ...pick(f) }, a: doc.areaId, b: doc.subId || null, ty, m: doc.mode, sn: doc.sender || hit.sn, tp: titlePattern(doc.title, doc.sender) || hit.tp, n: (hit.n || 1) + 1, last: today() });
+  } else list.push({ id: sid(), fp: an, f: pick(f), a: doc.areaId, b: doc.subId || null, ty, m: doc.mode, sn: doc.sender || '', tp: titlePattern(doc.title, doc.sender), n: 1, last: today() });
+  if (list.length > 40) { list.sort((a, b) => (b.last || '').localeCompare(a.last || '') || b.n - a.n); S.learn.lay = list.slice(0, 40); }
+  saveLearn();
+}
+const packWords = (ws) => (ws || []).map((w) => ({ text: w.text, conf: Math.round(w.conf || 0), x0: Math.round(w.x0), y0: Math.round(w.y0), x1: Math.round(w.x1), y1: Math.round(w.y1) }));
 
 /* =========================================================================
    Automatische Erkennung (Regelwerk in rules.js) + Lernen aus abgelegten Dokumenten
@@ -1197,6 +1345,23 @@ function analyzeText(text, opts = {}) {
   const T = rxTypes(P, X, { senderType: sn && S.learn.ty ? S.learn.ty[sn] : null });
   out.dtype = T.dtype; out.typeConf = T.conf; out.typeHits = T.hits; out.flags = T.flags; out.typeRules = T.rules;
   if (X.fuel) { out.dtype = 'kassenbon'; out.typeConf = Math.max(out.typeConf, 0.9); out.typeHits = ['Tankbeleg', ...T.hits]; }
+  // Gleicher Aufbau wie ein früher abgelegtes Dokument? → Art, Monat, Brutto, Betrag an der gelernten Stelle
+  const LM = opts.noLearn ? null : layoutMatch(opts.layout);
+  if (LM) {
+    const { L, T } = LM; const W = opts.layout.words, dim = opts.layout.dim; out.learned = []; out.layoutMiss = [];
+    out.layout = { n: L.n || 1, sim: LM.sim };
+    if (L.ty && LM.sim >= 0.5 && !(out.typeConf >= 0.9 && ['mahnung', 'inkasso', 'mahnbescheid', 'vollstreckung', 'aenderung'].includes(out.dtype))) { out.dtype = L.ty; out.typeConf = Math.max(out.typeConf || 0, Math.min(0.97, 0.55 + LM.sim * 0.45)); out.typeHits = [`Aufbau wie ${L.n || 1} frühere${(L.n || 1) === 1 ? 's' : ''} Dokument${(L.n || 1) === 1 ? '' : 'e'}`, ...(out.typeHits || [])]; }
+    for (const k of ['month', 'brutto', 'amount']) {
+      const fdef = (L.f || {})[k]; if (!fdef) continue;
+      const r = readAt(W, dim, fdef, T, k);
+      if (r.v == null) { out.layoutMiss.push({ k, box: r.box }); continue; }
+      if (k === 'month') { const from = r.v + '-01'; out.period = { from, to: lastOfMonth(from) }; out.year = +r.v.slice(0, 4); out.learned.push('Monat'); }
+      if (k === 'brutto') { out.lohn = { ...(out.lohn || {}), brutto: r.v }; out.learned.push('Brutto'); }
+      if (k === 'amount') { out.amount = r.v; out.mode = out.mode || L.m || (out.dtype === 'lohn' ? 'credit' : null); if (out.dtype === 'lohn') out.lohn = { ...(out.lohn || {}), payout: r.v }; out.learned.push(out.dtype === 'lohn' ? 'Auszahlung' : 'Betrag'); }
+    }
+    if (L.sn && (!out.sender || SV_RX.test(norm(out.sender)))) out.sender = L.sn;
+    if (out.dtype === 'lohn' && !out.lohnTitle) out.lohnTitle = /bezuege/.test(norm(L.tp || '')) ? 'Bezügemitteilung' : 'Gehaltsabrechnung';
+  }
   // Art vor Absender: Eine Lohn-/Bezügeabrechnung gehört immer zu Lohn/Bezüge – Krankenkasse (AOK …), Finanzamt, Rentenversicherung stehen nur als Abzug darauf
   const lohnDoc = out.dtype === 'lohn' && (X.lohnCtx || out.typeConf >= 0.6);
   let lohnTo = null;
@@ -1232,7 +1397,8 @@ function analyzeText(text, opts = {}) {
   if (X.apptDate && out.dtype === 'termin') for (const { area: a } of allAreas()) if (a.appt && (areaSc[a.id] || 0) > 0) { areaSc[a.id] += 6; reasons[a.id] = ['Termin erkannt', ...(reasons[a.id] || [])]; }
   // Vorlage (gleiches Dokument schon einmal abgelegt) – gelernte Zuordnung hat Vorrang (Regel 7)
   let tm = opts.noTemplate ? null : templateMatch(text, X.sender);
-  if (tm && lohnDoc && tm.tp.ty !== 'lohn') tm = null; // Vorlage eines anderen Dokuments (z. B. AOK-Schreiben) nicht auf Lohnabrechnung anwenden
+  if (tm && lohnDoc && tm.tp.ty !== 'lohn') tm = null;
+  if (tm && LM) tm = null; // optischer Vergleich ist genauer als der Wortvergleich // Vorlage eines anderen Dokuments (z. B. AOK-Schreiben) nicht auf Lohnabrechnung anwenden
   let forced = null;
   if (tm && tm.sim >= 0.5) {
     const lab = tm.tp.lab || {}; out.learned = [];
@@ -1248,6 +1414,12 @@ function analyzeText(text, opts = {}) {
     forced = lohnTo.a; for (const aid of Object.keys(areaSc)) if (aid !== lohnTo.a) areaSc[aid] *= 0.3;
     if (lohnTo.b) subSc[lohnTo.a + '|' + lohnTo.b] = (subSc[lohnTo.a + '|' + lohnTo.b] || 0) + 20;
     reasons[lohnTo.a] = ['Lohn-/Bezügeabrechnung erkannt', ...(reasons[lohnTo.a] || []).filter((x) => !/^Lohn/.test(x))];
+  }
+  if (LM && LM.L.a && areaById(LM.L.a)) {
+    forced = LM.L.a; for (const aid of Object.keys(areaSc)) if (aid !== forced) areaSc[aid] *= 0.3;
+    if (LM.L.b) subSc[forced + '|' + LM.L.b] = (subSc[forced + '|' + LM.L.b] || 0) + 30;
+    reasons[forced] = [`gleicher Aufbau wie ${LM.L.n || 1}× abgelegt`, ...(reasons[forced] || [])];
+    if (!out.template && LM.L.tp) out.template = { title: LM.L.tp, n: LM.L.n || 1, sim: LM.sim, ty: LM.L.ty, mode: LM.L.m, tags: [] };
   }
   if (forced) { const others = Object.entries(areaSc).filter(([a]) => a !== forced).map(([, v]) => v); areaSc[forced] = Math.max(areaSc[forced] || 0, Math.max(0, ...others) + 6); }
   const subFit = (s) => (/kündigung/i.test(s.name) ? (out.dtype === 'kuendigung' ? 8 : -100) : /bußgeld/i.test(s.name) && ['bussgeld', 'anhoerung'].includes(out.dtype) ? 8 : /mahn|inkasso|vollstreck/i.test(s.name) && ['mahnbescheid', 'vollstreckung', 'inkasso'].includes(out.dtype) ? 6 : 0);
@@ -1284,7 +1456,7 @@ function analyzeText(text, opts = {}) {
   out.hits = [...new Set([...(out.typeHits || []), ...(out.candidates[0] ? out.candidates[0].reasons : [])])].slice(0, 14);
   return out;
 }
-const shortSender = (s) => String(s || '').replace(/\s+(gmbh\s*&\s*co\.?\s*kg|gmbh|mbh|ag|se|kg|e\.\s?v\.|kgaa|ohg|ug \(haftungsbeschränkt\))(?=$|[\s,.])\.?/gi, '').replace(/\s*,.*$/, '').replace(/\s+[–—-]\s+.*$/, '').replace(/\s{2,}/g, ' ').trim().replace(/^Landesamt für Steuern und Finanzen$/, 'LSF Sachsen').replace(/^(.{0,32})(\s.*)?$/, (m, a2, r) => (r ? a2.replace(/\s+\S*$/, '') || a2 : a2)).trim();
+const shortSender = (s) => String(s || '').replace(/\s+(gmbh\s*&\s*co\.?\s*kg|gmbh|mbh|ag|se|kg|e\.\s?v\.|kgaa|ohg|ug \(haftungsbeschränkt\))(?=$|[\s,.])\.?/gi, '').replace(/\s*,.*$/, '').replace(/\s+[–—-]\s+.*$/, '').replace(/\s{2,}/g, ' ').trim().replace(/^Landesamt für Steuern und Finanzen$/, 'LSF Sachsen').replace(/^(.{0,32})(\s.*)?$/, (m, a2) => a2).trim();
 const MONTHS_DE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 function periodLabel(f) {
   const a = f.periodFrom, b = f.periodTo;
@@ -1521,18 +1693,19 @@ const moneyDot = (d) => (d.superseded || !d.mode || d.mode === 'none' ? 'n' : d.
 function docLabel(d, year) {
   const a = d.periodFrom, b = d.periodTo; const ar = areaById(d.areaId); const s = ar ? subOf(ar.area, d.subId) : null;
   if (a && b && a.slice(0, 7) === b.slice(0, 7)) return a.slice(5, 7) + '/' + a.slice(0, 4);
-  if ((docType(d) === 'lohn' || (s && s.monthly)) && d.date && !a) return d.date.slice(5, 7) + '/' + d.date.slice(0, 4);
+  if (docType(d) === 'lohn' && !a) return 'Monat fehlt – ' + (d.title || 'Abrechnung');
+  if (s && s.monthly && d.date && !a) return d.date.slice(5, 7) + '/' + d.date.slice(0, 4);
   let t = d.title || dtLabel(docType(d));
   if (year) t = t.split(' – ').filter((x) => x.trim() !== String(year)).join(' – ') || t;
   return t;
 }
-const docSortKey = (d) => d.periodFrom || d.date || isoOf(new Date(d.created));
+const docSortKey = (d) => (docType(d) === 'lohn' && !d.periodFrom ? '9999' : d.periodFrom || d.date || isoOf(new Date(d.created)));
 function cleanRow(d, year) {
   const lab = docLabel(d, year); const monthLike = /^\d\d\/\d{4}$/.test(lab);
   const side = isOpen(d) ? '<span class="lo">offen</span>' : !monthLike && d.date ? `<span class="ld">${fmtDate(d.date).slice(0, 6)}</span>` : '';
   return `<a class="lrow" href="#/d/${d.id}"><i class="dot ${moneyDot(d)}"></i><span class="ll">${esc(lab)}</span>${side}${icon('chevR', 'chev')}</a>`;
 }
-const cleanList = (docs, year) => (docs.length ? `<div class="card">${[...docs].sort((x, y) => docSortKey(y).localeCompare(docSortKey(x))).map((d) => cleanRow(d, year)).join('')}</div>` : `<div class="card"><div class="empty">${icon('folder')}Noch keine Dokumente</div></div>`);
+const cleanList = (docs, year) => (docs.length ? `<div class="card">${[...docs].sort((x, y) => docSortKey(x).localeCompare(docSortKey(y)) || (x.created || 0) - (y.created || 0)).map((d) => cleanRow(d, year)).join('')}</div>` : `<div class="card"><div class="empty">${icon('folder')}Noch keine Dokumente</div></div>`);
 const docList = (docs, o) => (docs.length ? `<div class="card">${docs.map((d) => docRow(d, o)).join('')}</div>` : `<div class="card"><div class="empty">${icon('folder')}Noch keine Dokumente</div></div>`);
 function sumBy(docs, fn) { return docs.reduce((s, d) => s + (fn(d) || 0), 0); }
 function moneyStats(docs) {
@@ -1991,7 +2164,7 @@ async function ensureDraft(editId, q) {
     f.received = d.received || ''; f.dtype = docType(d); f.kind = dtFam(f.dtype);
     f.installments = (d.installments || []).map((i) => ({ date: i.date, amount: amtStr(i.amount), paid: !!i.paid, paidDate: i.paidDate || '' }));
     const pages = [];
-    for (const fid of d.files || []) { const r = await DB.get('files', fid); if (r) pages.push({ key: sid(), fileId: r.id, blob: r.blob, src: r.blob, rot: 0, enh: false, type: r.type, name: r.name, thumb: r.thumb, pages: r.pages, ocr: r.ocr ?? undefined, dirty: false, saved: true, docId: d.id }); }
+    for (const fid of d.files || []) { const r = await DB.get('files', fid); if (r) pages.push({ key: sid(), fileId: r.id, blob: r.blob, src: r.blob, rot: 0, enh: false, type: r.type, name: r.name, thumb: r.thumb, pages: r.pages, ocr: r.ocr ?? undefined, words: r.words || null, dim: r.dim || null, dirty: false, saved: true, docId: d.id }); }
     if (F) for (const p of F.pages) if (p.url) URL.revokeObjectURL(p.url);
     F = { id: d.id, pages, f, touched: new Set(Object.keys(emptyFields())), auto: new Set(), ana: null, cands: [], linkSugg: [] };
     return;
@@ -2010,7 +2183,7 @@ function saveDraftSoon() {
   clearTimeout(draftT);
   draftT = setTimeout(() => {
     if (!F || F.id) return;
-    DB.put('kv', { id: null, f: F.f, touched: [...F.touched], auto: [...F.auto], ocrAuto: !!F.ocrAuto, cands: F.cands || [], ana: F.ana || null, linkSugg: F.linkSugg || [], pages: F.pages.map(({ url, words, prevText, ...p }) => p) }, 'draft').catch(console.warn);
+    DB.put('kv', { id: null, f: F.f, touched: [...F.touched], auto: [...F.auto], ocrAuto: !!F.ocrAuto, cands: F.cands || [], ana: F.ana || null, linkSugg: F.linkSugg || [], pages: F.pages.map(({ url, prevText, ...p }) => p) }, 'draft').catch(console.warn);
   }, 500);
 }
 async function clearDraft() { clearTimeout(draftT); await DB.del('kv', 'draft'); }
@@ -2031,12 +2204,42 @@ function queuePageOcr(p, variant = 0) {
     fail: () => { if (p.gen === gen) { p.ocr = ''; if (F && F.pages.includes(p)) onFormOcr(); } },
   });
 }
-const slimAna = (o) => ({ learned: o.learned || [], lohnTitle: o.lohnTitle || '', lohn: o.lohn || null, period: o.period || null, sender: o.sender, dtype: o.dtype, typeConf: o.typeConf, typeHits: o.typeHits, typeRules: o.typeRules, areaConf: o.areaConf, areaMode: o.areaMode, areaScore: o.areaScore, template: o.template || null,
+function readMissing(p, misses) {
+  ocrEnqueue({
+    run: async () => {
+      const c = await ocrPrep(p.blob, 0); const w = await ocrWorker(); const res = [];
+      for (const m of misses) {
+        const [nx0, ny0, nx1, ny1] = m.box; const pw = (nx1 - nx0) * 0.25 + 0.01, ph = (ny1 - ny0) * 0.6 + 0.004;
+        const sx = Math.max(0, (nx0 - pw) * c.width), sy = Math.max(0, (ny0 - ph) * c.height), sw = Math.min(c.width - sx, (nx1 - nx0 + 2 * pw) * c.width), sh = Math.min(c.height - sy, (ny1 - ny0 + 2 * ph) * c.height);
+        if (sw < 8 || sh < 6) continue;
+        const cc = document.createElement('canvas'); cc.width = Math.round(sw * 2.5); cc.height = Math.round(sh * 2.5); const cx = cc.getContext('2d'); cx.imageSmoothingQuality = 'high'; cx.drawImage(c, sx, sy, sw, sh, 0, 0, cc.width, cc.height);
+        await w.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: m.k === 'month' ? '' : '0123456789.,-€ ' });
+        try { const r = await w.recognize(cc); const t = (r.data.text || '').trim(); const v = m.k === 'month' ? monthOf(t) : amtOf(t); if (v != null) res.push({ k: m.k, v }); } catch { }
+      }
+      await w.setParameters({ tessedit_pageseg_mode: '3', tessedit_char_whitelist: '' });
+      return res;
+    },
+    done: (res) => {
+      if (!F || !F.pages.includes(p) || !res.length) return; const f = F.f; const can = (k) => !F.touched.has(k);
+      for (const { k, v } of res) {
+        if (k === 'amount' && can('amount')) { f.amount = amtStr(v); F.auto.add('amount'); }
+        if (k === 'brutto' && can('brutto')) { f.brutto = amtStr(v); F.auto.add('brutto'); }
+        if (k === 'month' && can('periodFrom')) { f.periodFrom = v + '-01'; f.periodTo = lastOfMonth(f.periodFrom); F.auto.add('periodFrom'); F.auto.add('periodTo'); if (!F.touched.has('year')) f.year = v.slice(0, 4); }
+        if (F.ana) F.ana.learned = [...new Set([...(F.ana.learned || []), k === 'month' ? 'Monat' : k === 'brutto' ? 'Brutto' : f.dtype === 'lohn' ? 'Auszahlung' : 'Betrag'])];
+      }
+      if (can('title') && F.auto.has('title')) { const t = suggestTitle(f); if (t) f.title = t; }
+      saveDraftSoon(); if (isFormRoute()) rerenderForm();
+    },
+  });
+}
+const slimAna = (o) => ({ layout: o.layout || null, learned: o.learned || [], lohnTitle: o.lohnTitle || '', lohn: o.lohn || null, period: o.period || null, sender: o.sender, dtype: o.dtype, typeConf: o.typeConf, typeHits: o.typeHits, typeRules: o.typeRules, areaConf: o.areaConf, areaMode: o.areaMode, areaScore: o.areaScore, template: o.template || null,
   warnings: o.warnings, ids: o.ids, hits: o.hits, flags: o.flags, marks: o.marks, law: o.law, sector: o.sector, rid: o.rid, contract: o.contract, amount: o.amount });
 function onFormOcr() {
   const text = F.pages.map((p) => p.ocr || '').join('\n');
   if (!F.id) {
-    const o = analyzeText(text, F.reread ? { noTemplate: true, noLearn: true } : {}); F.ana = o.dtype ? slimAna(o) : null; F.cands = o.candidates; applyAuto(o);
+    const p0 = F.pages.find((p) => p.words && p.dim);
+    const o = analyzeText(text, { ...(F.reread ? { noTemplate: true } : {}), layout: p0 ? { words: p0.words, dim: p0.dim } : null }); F.ana = o.dtype ? slimAna(o) : null; F.cands = o.candidates; applyAuto(o);
+    if (o.layoutMiss && o.layoutMiss.length && p0 && isImg(p0.type) && p0.missGen !== p0.gen) { p0.missGen = p0.gen; readMissing(p0, o.layoutMiss); }
     F.linkSugg = findLinks(F.f, o, null);
     if (!F.touched.has('links')) F.f.links = F.linkSugg.filter((x) => x.on).map((x) => x.id);
   }
@@ -2058,7 +2261,7 @@ function applyAuto(o) {
   if (!ar || ar.area.useYears) set('year', o.year ? String(o.year) : '');
   if (dtFam(f.dtype) === 'bescheid') set('law', o.law); set('sector', o.sector);
   f.ids = { ...(o.ids || {}) }; f.nk = !!o.nk; f.widerruf = !!o.widerruf; f.fs = !!o.fs; f.prevBescheid = o.prevBescheid || '';
-  const noTask = (o.flags && (o.flags.copy || o.flags.draft)) || o.verrechnung;
+  const noTask = o.dtype !== 'lohn' && ((o.flags && (o.flags.copy || o.flags.draft)) || o.verrechnung);
   if (o.amount != null && o.mode && !noTask) {
     if (!F.touched.has('mode') && (f.mode === 'none' || F.auto.has('mode'))) {
       f.mode = o.mode; F.auto.add('mode');
@@ -2170,6 +2373,8 @@ function formInner() {
   const yrs = []; const cy = new Date().getFullYear(); for (let y = cy + 1; y >= cy - 15; y--) yrs.push(String(y));
   const senderPresets = [...(a ? a.senders : []), ...groups().flatMap((g) => g.areas.flatMap((x) => x.senders || []))];
   const titlePresets = a ? a.subs.map((s) => s.t || s.name) : [];
+  const monthMode = dt === 'lohn' || !!(a && subOf(a, f.subId) && subOf(a, f.subId).monthly);
+  for (const k of ['pmonth', 'pyear']) { if (F.auto.has('periodFrom') && !F.touched.has('periodFrom')) F.auto.add(k); else F.auto.delete(k); }
   // ---------- Seiten ----------
   const pagesHtml = F.pages.map((p, i) => {
     if (!p.url && p.thumb) p.url = URL.createObjectURL(p.thumb);
@@ -2195,8 +2400,8 @@ function formInner() {
       return `<button class="lnk ${lon ? 'on' : ''}" data-act="togLink" data-id="${l.id}"><span class="ck">${icon('check')}</span><span class="lt"><b>${esc(d2.title)}</b><small>${esc(l.why)}</small></span></button>`; }).join('');
     const lw = A.dtype === 'lohn' && A.lohn && (!A.lohn.payout || !A.lohn.brutto) ? 'Auszahlung oder Brutto nicht sicher erkannt – bitte prüfen oder „Nochmal lesen“.' : '';
     const warn = F.pages.some((p) => p.lowRes) ? 'Das Bild hat wenig Auflösung – Zahlen können falsch gelesen sein. Besser näher ran fotografieren oder die PDF verwenden.' : lw || (A.warnings || [])[0];
-    erk = `<div class="fcard erk"><div class="erk-type"><div><small>Erkannt</small><b>${esc(dtLabel(A.dtype).replace(' (Entgeltbescheinigung)', ''))}</b></div>${A.template ? `<span class="pill pur">${icon('repeat')}${A.template.n}× bekannt</span>` : confPill(A.typeConf || 0)}</div>
-      ${facts ? `<div class="erk-facts">${facts}</div>` : ''}${A.learned && A.learned.length ? `<div class="erk-line">${icon('repeat')}<span>${esc(A.learned.join(' und '))} an der gelernten Stelle gelesen</span></div>` : ''}
+    erk = `<div class="fcard erk"><div class="erk-type"><div><small>Erkannt</small><b>${esc(dtLabel(A.dtype).replace(' (Entgeltbescheinigung)', ''))}</b></div>${A.layout ? `<span class="pill pur">${icon('repeat')}bekannt · ${A.layout.n}×</span>` : A.template ? `<span class="pill pur">${icon('repeat')}${A.template.n}× bekannt</span>` : confPill(A.typeConf || 0)}</div>
+      ${facts ? `<div class="erk-facts">${facts}</div>` : ''}${A.learned && A.learned.length ? `<div class="erk-line">${icon('repeat')}<span>${esc(A.learned.length > 1 ? A.learned.slice(0, -1).join(', ') + ' und ' + A.learned[A.learned.length - 1] : A.learned[0])} an der gelernten Stelle gelesen</span></div>` : ''}
       ${candHtml ? `<div class="erk-sub">${A.areaMode === 'suggest' ? 'Ablage-Vorschlag – bitte antippen' : 'Wo ablegen?'}</div>${candHtml}` : ''}
       ${warn ? `<div class="calc warn">${icon('alert')}<div>${esc(warn)}</div></div>` : ''}
       ${links ? `<div class="erk-sub">Gehört dazu</div>${links}` : ''}</div>`;
@@ -2253,8 +2458,10 @@ function formInner() {
   <div class="fcard"><h3>${icon('file')}Angaben</h3>
     ${fld('Titel', inp('title', f.title, 'list="dl-title"') + dl('dl-title', suggestions('title', titlePresets)))}
     ${fld('Absender', inp('sender', f.sender, 'list="dl-sender" placeholder="z. B. Finanzamt"') + dl('dl-sender', suggestions('sender', senderPresets)))}
-    <div class="grid2">${fld('Datum', inp('date', f.date, 'type="date"'))}${fld(dt === 'lohn' ? 'Monat (von)' : 'Bezieht sich auf (von)', inp('periodFrom', f.periodFrom, 'type="date"'))}</div>
-    ${f.periodFrom || f.periodTo ? `<div class="grid2"><div></div>${fld('bis', inp('periodTo', f.periodTo, 'type="date"'))}</div>` : ''}
+    ${monthMode ? `${fld('Gilt für Monat', `<div class="grid2">${sel('pmonth', [['', '– Monat –'], ...MONTHS_DE.map((m, i) => [pad(i + 1), m])], f.periodFrom ? f.periodFrom.slice(5, 7) : '', F.auto.has('periodFrom') ? 'data-auto="1"' : '')}${inp('pyear', f.periodFrom ? f.periodFrom.slice(0, 4) : '', 'inputmode="numeric" placeholder="Jahr" maxlength="4"')}</div>`)}
+      ${!f.periodFrom ? `<div class="calc warn">${icon('alert')}<div>Für welchen Monat gilt das Dokument? Steht meist als „Abrechnungsmonat“ – nicht das Briefdatum.</div></div>` : ''}
+      ${fld('Datum des Schreibens', inp('date', f.date, 'type="date"'))}` : `<div class="grid2">${fld('Datum', inp('date', f.date, 'type="date"'))}${fld('Bezieht sich auf (von)', inp('periodFrom', f.periodFrom, 'type="date"'))}</div>
+    ${f.periodFrom || f.periodTo ? `<div class="grid2"><div></div>${fld('bis', inp('periodTo', f.periodTo, 'type="date"'))}</div>` : ''}`}
     ${isAppt ? apptBlock : ''}${vtBlock}
     ${frShow ? `<div class="fld"><span>Frist (automatisch berechnet)</span>${frShow}</div>` : ''}</div>
   ${mRule.length === 1 && mRule[0] === 'none' ? '' : `<div class="fcard"><h3>${icon('euro')}Betrag</h3>${seg('mode', mRule.map((k) => [k, modeLabel(dt, k)]), f.mode)}${mRule.length === 1 ? `<div class="hint">Passt immer zur Art „${esc(dtLabel(dt).split(' (')[0])}“.</div>` : ''}${money}</div>`}
@@ -2304,6 +2511,13 @@ function addTag(v, keepFocus = true) {
 const RERENDER = new Set(['brutto', 'areaId', 'subId', 'dtype', 'mode', 'status', 'date', 'received', 'served', 'periodFrom', 'periodTo', 'cEnd', 'cStart', 'cNotice', 'appealWatch', 'appealDue', 'law', 'noRbb', 'cActive', 'autoRenew', 'year', 'effective', 'validUntil', 'issued', 'delivery', 'due', 'apptDate', 'tax']);
 async function setField(name, val, commit, el) {
   const f = F.f;
+  if (name === 'pmonth' || name === 'pyear') {
+    const m = name === 'pmonth' ? val : (f.periodFrom ? f.periodFrom.slice(5, 7) : '');
+    const y = name === 'pyear' ? val : (f.periodFrom ? f.periodFrom.slice(0, 4) : (f.year || (f.date ? f.date.slice(0, 4) : String(new Date().getFullYear()))));
+    if (!m || !/^(19|20)\d\d$/.test(y)) { if (name === 'pmonth' && !m) { f.periodFrom = ''; f.periodTo = ''; F.touched.add('periodFrom'); F.touched.add('periodTo'); saveDraftSoon(); rerenderForm(); } return; }
+    f.periodTo = lastOfMonth(`${y}-${m}-01`); F.touched.add('periodTo'); F.auto.delete('periodTo');
+    return setField('periodFrom', `${y}-${m}-01`, true, null);
+  }
   if (name === 'areaId' && val === '__new') { el.value = f.areaId; const r = await promptNewArea(); if (r) val = r; else return; }
   if (name === 'subId' && val === '__new') { el.value = f.subId; const r = await promptNewSub(f.areaId); if (r) val = r; else return; }
   if (name.startsWith('cf:')) f.custom[name.slice(3)] = val; else f[name] = val;
@@ -2371,7 +2585,7 @@ async function saveForm() {
     for (const p of F.pages) {
       if (!p.fileId) p.fileId = uid();
       if (p.dirty || !old || !old.files.includes(p.fileId)) {
-        await DB.put('files', { id: p.fileId, docId: id, type: p.type, name: p.name, blob: p.blob, thumb: p.thumb, pages: p.pages || 1, ocr: p.ocr === undefined ? null : p.ocr });
+        await DB.put('files', { id: p.fileId, docId: id, type: p.type, name: p.name, blob: p.blob, thumb: p.thumb, pages: p.pages || 1, ocr: p.ocr === undefined ? null : p.ocr, words: p.words ? packWords(p.words) : null, dim: p.dim || null });
         dropThumb(p.fileId); p.dirty = false;
       } else if (p.ocr !== undefined) {
         const r = await DB.get('files', p.fileId); if (r && r.ocr !== p.ocr) { r.ocr = p.ocr; await DB.put('files', r); }
@@ -2394,6 +2608,7 @@ async function saveForm() {
     if (!old || moved || old.dtype !== doc.dtype || old.title !== doc.title) learnTemplate(doc);
     if (!old || old.dtype !== doc.dtype) learnType(doc, old ? old.dtype : F.ana && F.ana.dtype);
     if (docType(doc) === 'lohn' && doc.areaId) { (S.learn.tyArea ||= {}).lohn = { a: doc.areaId, b: doc.subId || null }; saveLearn(); }
+    { const p0 = F.pages.find((p) => p.words && p.dim); if (p0) learnLayout(doc, p0.words, p0.dim); }
     if (F.ana && F.ana.sender && doc.sender && F.ana.sender !== doc.sender) learnFix(F.ana.sender, doc.sender);
     // Eigene Kategorien erhalten typische Wörter des ersten Dokuments als Startliste (Abschnitt 6)
     const ar2 = areaById(doc.areaId); const sb = ar2 ? subOf(ar2.area, doc.subId) : null;
@@ -3317,6 +3532,7 @@ async function boot() {
   autoYearEnd().catch(console.warn);
   housekeeping().catch(console.warn);
   setTimeout(() => resumePendingOcr().catch(console.warn), 1500);
+  setTimeout(() => learnFromExisting().catch(console.warn), 4000);
   if ('serviceWorker' in navigator && !isPreview) {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));

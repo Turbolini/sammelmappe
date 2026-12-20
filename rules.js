@@ -180,7 +180,7 @@ const DT = [
   { id: 'kassenbon', label: 'Kaufbeleg / Kassenbon', fam: 'rechnung', s: ['=summe', '=bar', 'barzahlung', 'kartenzahlung', '=ec', 'ec-karte', 'girocard', '=tse', 'transaktionsnummer', '=kasse'], w: ['bon-nr', 'bonnr', 'rückgeld', 'mwst a', '=filiale', 'kassenbon', 'beleg-nr'] },
   { id: 'gutschrift', label: 'Gutschrift / Erstattung', fam: 'rechnung', s: ['gutschrift', 'erstattung', '=guthaben', 'erstatten wir', 'wird überwiesen', 'wird ihnen überwiesen'], w: ['auszahlung', 'rückzahlung'] },
   { id: 'abrechnung', label: 'Abrechnung', fam: 'rechnung', s: ['abrechnung', 'abrechnungszeitraum', 'jahresabrechnung', 'nachzahlung', '=abschlag', '~nebenkostenabrechnung', '~betriebskostenabrechnung', '~heizkostenabrechnung', '~verbrauchsabrechnung'], w: ['zählerstand', 'verbrauch', 'neuer abschlag', 'abschläge'] },
-  { id: 'lohn', label: 'Lohn-/Gehaltsabrechnung (Entgeltbescheinigung)', fam: 'dok', s: ['entgeltbescheinigung', 'entgeltabrechnung', 'lohnabrechnung', 'gehaltsabrechnung', 'verdienstabrechnung', 'bezügemitteilung', 'abrechnung der brutto', 'bescheinigung nach § 108', 'gesamtbrutto', 'auszahlungsbetrag', 'nettobezüge', 'nettoentgelt', 'nettoverdienst', 'bruttobezüge', 'abrechnung der bezüge'], w: ['steuerklasse', '=lohnsteuer', 'sv-brutto', 'steuerbrutto', 'beitragsgruppe', 'steuertage', 'sv-tage', 'eintritt', 'personalnummer', 'urlaubsanspruch'], n: ['personalnummer'] },
+  { id: 'lohn', label: 'Lohn-/Gehaltsabrechnung (Entgeltbescheinigung)', fam: 'dok', s: ['entgeltbescheinigung', 'entgeltabrechnung', 'lohnabrechnung', 'gehaltsabrechnung', 'verdienstabrechnung', 'bezügemitteilung', 'abrechnung der brutto', 'bescheinigung nach § 108', 'gesamtbrutto', 'auszahlungsbetrag', 'nettobezüge', 'nettoentgelt', 'nettoverdienst', 'bruttobezüge', 'abrechnung der bezüge', 'gehaltsmitteilung', 'bezügeabrechnung', 'besoldungsmitteilung', 'brutto/netto-abrechnung', 'brutto-netto-abrechnung', 'gesetzliches netto', 'gesamt-brutto', 'netto-verdienst', 'mitteilung über die bezüge'], w: ['überweisungsbetrag', 'grundgehalt', 'familienzuschlag', 'besoldungsgruppe', 'kv-brutto', 'rv-brutto', 'stpfl. brutto', 'lohnsteuer laufend', 'steuerklasse', '=lohnsteuer', 'sv-brutto', 'steuerbrutto', 'beitragsgruppe', 'steuertage', 'sv-tage', 'eintritt', 'personalnummer', 'urlaubsanspruch'], n: ['personalnummer'] },
   { id: 'bescheinigung', label: 'Bescheinigung / Nachweis', fam: 'dok', s: ['~bescheinigung', 'lohnsteuerbescheinigung', 'jahressteuerbescheinigung', 'zuwendungsbestätigung', 'mitgliedsbescheinigung', 'spendenquittung', 'renteninformation', 'rentenauskunft', 'versorgungsauskunft'], w: ['für das jahr', 'zur vorlage beim finanzamt', 'versicherungsverlauf'] },
   { id: 'kontoauszug', label: 'Kontoauszug', fam: 'dok', s: ['kontoauszug', '=saldo', 'alter kontostand', 'neuer kontostand', 'buchungstag', 'wertstellung'], w: ['auszugsnummer', '=blatt'] },
   { id: 'termin', label: 'Termin / Einladung', fam: 'dok', s: ['termin', 'terminbestätigung', 'einladung', 'erscheinen sie'], w: ['uhrzeit', '=raum', 'praxis'] },
@@ -315,6 +315,7 @@ function rxAreas(P, X) {
     const r = rxScore(P, a, X.ids, snd);
     if (a.id === 'lohn' && X.lohnCtx) { r.S += 8; r.hits.unshift('Lohn-/Gehaltsabrechnung erkannt'); }
     if (a.id === 'steuern' && X.lohnCtx) r.S = Math.max(0, r.S - 6); // Steuer-ID/Steuerklasse auf der Lohnabrechnung sind kein Steuerbescheid
+    if (['kv', 'rente', 'pflege'].includes(a.id) && X.lohnCtx) r.S = Math.max(0, r.S - 12); // Krankenkasse/RV-Beiträge stehen auf jeder Lohnabrechnung
     if (r.S > 0) out.push({ id: a.id, ...r });
   }
   return out.sort((x, y) => y.S - x.S);
@@ -343,6 +344,9 @@ function rxSector(rid, P) {
    3 Inhalte extrahieren
    ========================================================================= */
 const ORG = /gmbh|\bag\b|\bkg\b|e\.\s?v\.|praxis|\bdr\.|stadtwerke|versicherung|bank|sparkasse|amt\b|kasse|verwaltung|service|zentrum|klinik|hochschule|universit|landes|bundes|stadt |gemeinde|kreis|rechtsanw|kanzlei|werke\b|telekom|vodafone|\bsteuerberat|inkasso|gericht/i;
+const PAYROLL_RX = /(Landesamt für Steuern und Finanzen|Landesamt für Finanzen|Landesamt für Besoldung und Versorgung(?: [A-ZÄÖÜ][\wäöüß-]+(?:-[A-ZÄÖÜ][\wäöüß]+)?)?|Niedersächsisches Landesamt für Bezüge und Versorgung|Landesamt für Bezüge und Versorgung|Landesbesoldungsamt|Bundesverwaltungsamt|Zentrale Besoldungs- und Versorgungsstelle|Bezügestelle(?: [A-ZÄÖÜ][\wäöüß-]+)?|Kommunaler Versorgungsverband(?: [A-ZÄÖÜ][\wäöüß-]+)*|Oberfinanzdirektion(?: [A-ZÄÖÜ][\wäöüß-]+)?|Zentrale Gehaltsstelle)/;
+/* Sozialversicherungsträger, Finanzamt usw. stehen auf jeder Lohnabrechnung (Krankenkasse, Betriebsstättenfinanzamt) – sie sind dort nie der Absender */
+const SV_RX = /\b(aok|barmer|techniker|tk|dak|ikk|bkk|knappschaft|hkk|krankenkasse|krankenversicherung|pflegekasse|rentenversicherung|drv|bundesagentur|agentur fuer arbeit|finanzamt|zusatzversorgung|vbl|beihilfe|minijob-zentrale|berufsgenossenschaft)\b/;
 const KNOWN_SENDERS = ['AOK PLUS', 'Techniker Krankenkasse', 'BARMER', 'DAK-Gesundheit', 'Deutsche Rentenversicherung Bund', 'Deutsche Rentenversicherung', 'ARD ZDF Deutschlandradio Beitragsservice', 'Familienkasse', 'Bundesagentur für Arbeit', 'Jobcenter', 'Hauptzollamt', 'Landesamt für Steuern und Finanzen', 'Bundeszentralamt für Steuern', 'Zentrale Zulagenstelle für Altersvermögen', 'Deutsche Telekom', 'Telekom Deutschland', 'Vodafone', 'Telefónica Germany', '1&1', 'Amazon', 'Deutsche Bahn', 'DB Fernverkehr', 'Zentrales Mahngericht', 'Bundesverwaltungsamt'];
 const FUEL_BRANDS = [['aral', 'Aral'], ['shell', 'Shell'], ['esso', 'Esso'], ['totalenergies', 'TotalEnergies'], ['total', 'TotalEnergies'], ['jet', 'JET'], ['star', 'star'], ['agip', 'Agip'], ['eni', 'Eni'], ['avia', 'AVIA'], ['hem', 'HEM'], ['orlen', 'ORLEN'], ['bft', 'BFT'], ['raiffeisen', 'Raiffeisen'], ['westfalen', 'Westfalen'], ['omv', 'OMV'], ['q1', 'Q1'], ['tamoil', 'Tamoil'], ['oil!', 'OIL!']];
 const NUMW = { ein: 1, eine: 1, einem: 1, einer: 1, zwei: 2, drei: 3, vier: 4, fuenf: 5, sechs: 6, sieben: 7, acht: 8, zehn: 10, zwoelf: 12, vierzehn: 14, einundzwanzig: 21, dreissig: 30 };
@@ -447,16 +451,87 @@ function rxDates(raw) {
   }
   return out;
 }
+/* Werte einer Lohn-/Bezügeabrechnung lesen.
+   Aufbau nach DATEV-Brutto/Netto-Abrechnung, KIDICAP-Bezügemitteilung (LSF Sachsen), Bezügemitteilung LfF Bayern:
+   Gesamtbrutto → gesetzliche Abzüge → Netto (Nettobezüge / gesetzliches Netto / Netto-Verdienst) → persönliche Abzüge → Auszahlungsbetrag → Überweisungsbetrag.
+   Jahreswerte (Verdienstbescheinigung, Lohnkonto, kumuliert) und Spalte „Vormonate“ werden nicht als Monatswert genommen. */
+const LOHN_F = {
+  payout: [[/ueberweisungsbetrag|gesamtbetrag ?\/ ?ueberweisung/, 5, 'Überweisungsbetrag'], [/auszahlungsbetrag|auszahlbetrag|ausgezahlter betrag|auszahlung netto|zahlbetrag/, 4, 'Auszahlungsbetrag'], [/(?:^|[^a-z-])ueberweisung(?![a-z])/, 3, 'Überweisung'], [/(?:^|[^a-z-])auszahlung(?![a-z])/, 2, 'Auszahlung']],
+  netto: [[/gesetzliches netto|nettobezuege(?! ?\/)|netto-bezuege(?! ?\/)|nettoverdienst|netto-verdienst|nettoentgelt|nettolohn|nettogehalt|nettobetrag/, 2, 'Netto'], [/(?:^|[^a-z\/-])netto(?![a-z\/-])/, 0, 'Netto']],
+  brutto: [[/gesamtbrutto|gesamt-brutto|gesamt brutto|brutto gesamt|summe (?:der )?brutto(?:bezuege)?|bruttobezuege gesamt/, 3, 'Gesamtbrutto'], [/bruttobezuege|brutto-bezuege|bruttoverdienst|brutto-verdienst|bruttoentgelt|bruttogehalt|bruttolohn/, 2, 'Brutto'], [/steuerbrutto|steuer-brutto|stpfl\.? ?brutto|steuerpflichtiges brutto/, 1, 'Steuerbrutto'], [/(?:^|[^a-z\/-])brutto(?![a-z\/-])/, 0, 'Brutto']],
+};
+const LOHN_NOPAY = /vb[ -]?ueberweisung|vl[ -]?ueberweisung|vermoegenswirks|ueberweisung (?:an|der) (?:vb|vl)|bausparkasse|zahlung erfolgt|auszahlung erfolgt/;
+const LOHN_YEAR = /jahreswerte|jahressumme|verdienstbescheinigung|aufgelaufene|kumuliert|lohnkonto|seit jahresbeginn|jahresbetraeg|bisherige werte|^jahreswert/;
+function lohnValues(lines) {
+  const N = lines.map((l) => norm(l)); const AM = /(^|[^\d.,])([-−]\s?)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})(?![\d%]|\s?%)/g;
+  const amts = (str) => [...str.matchAll(AM)].map((m) => ({ v: parseAmount(m[3]), neg: !!m[2], at: m.index + m[1].length })).filter((x) => x.v != null);
+  const allLab = new RegExp(Object.values(LOHN_F).flat().map((x) => x[0].source).join('|'));
+  const C = { payout: [], netto: [], brutto: [] };
+  let yr = 0;
+  for (let i = 0; i < N.length; i++) {
+    const n = N[i]; if (/^\[spaltenwerte\]/.test(n)) yr = 0;
+    if (LOHN_YEAR.test(n)) yr = 7; const isYear = yr > 0 || /^jahreswert/.test(n); if (yr > 0) yr--;
+    for (const [f, defs] of Object.entries(LOHN_F)) for (const [re, pri, lab] of defs) {
+      const g = new RegExp(re.source, 'g'); let m;
+      while ((m = g.exec(n))) {
+        if (f === 'payout' && LOHN_NOPAY.test(n)) continue;
+        const rest = n.slice(m.index + m[0].length); const nextLab = rest.search(allLab);
+        let a = amts(rest).filter((x) => nextLab < 0 || x.at < nextLab);
+        // Wert in der nächsten Zeile (Bezeichnung über dem Betrag, eine Spalte)
+        if (!a.length && !/[a-z]{3}/.test(rest.replace(/eur|euro|monat|lfd|laufend/g, ''))) {
+          for (let j = i + 1; j <= i + 2 && j < N.length; j++) { if (!N[j].trim()) continue; const nn = N[j]; if (/[a-z]{4}/.test(nn.replace(/eur|euro/g, ''))) break; const b = amts(nn); if (b.length === 1) a = b; break; }
+        }
+        if (a.length && !a[0].neg && a[0].v > 0) C[f].push({ v: a[0].v, pri, lab, i, year: isYear });
+      }
+    }
+    // Tabellenzeile: mehrere Bezeichnungen nebeneinander, Beträge in der Zeile darunter (Zuordnung nach Reihenfolge)
+    const segs = lines[i].split(/\s{2,}|\t|\s\|\s/).map((x) => x.trim()).filter(Boolean);
+    if (segs.length >= 2 && !amts(n).length && segs.some((x) => allLab.test(norm(x)))) {
+      const j = N.findIndex((x, k) => k > i && x.trim()); if (j > 0 && j <= i + 2) {
+        const vs = lines[j].split(/\s{2,}|\t|\s\|\s/).map((x) => x.trim()).filter(Boolean);
+        if (vs.length === segs.length && vs.every((x) => /^[-−]?\s?\d[\d.]*,\d{2}\s*(?:€|eur)?$/i.test(x))) segs.forEach((sg, k) => {
+          const ns = norm(sg); for (const [f, defs] of Object.entries(LOHN_F)) for (const [re, pri, lab] of defs) if (re.test(ns) && !(f === 'payout' && LOHN_NOPAY.test(ns))) { const v = parseAmount(vs[k].replace(/[^\d.,]/g, '')); if (v > 0 && !/^[-−]/.test(vs[k])) C[f].push({ v, pri, lab, i, year: isYear || /^jahres/.test(ns) }); }
+        });
+      }
+    }
+  }
+  const order = (list) => [...list].sort((a, b) => b.pri - a.pri || (a.year - b.year) || a.i - b.i);
+  const why = {};
+  const pickF = (f, ok) => { for (const c of order(C[f])) if (!c.year && ok(c.v)) { why[f] = c.lab; return c.v; } for (const c of order(C[f])) if (ok(c.v)) { why[f] = c.lab; return c.v; } return null; };
+  let payout = pickF('payout', () => true);
+  let brutto = pickF('brutto', (v) => !payout || (v >= payout * 0.98 && v <= payout * 4));
+  // Plausibel: Netto liegt zwischen Auszahlung und Brutto
+  let netto = pickF('netto', (v) => (!brutto || v <= brutto * 1.001) && (!payout || v >= payout * 0.6));
+  if (!payout && netto) { payout = netto; why.payout = why.netto; }
+  if (!brutto) brutto = pickF('brutto', (v) => !payout || v >= payout * 0.98);
+  if (payout && brutto && payout > brutto * 1.5) brutto = null; // Brutto vermutlich aus Jahreswerten
+  return { payout, netto, brutto, why };
+}
 function rxExtract(P, ctx = {}) {
   const X = { ids: {}, flags: {}, contract: {}, warnings: [] };
   const raw = P.raw, t = P.nt, lines = P.lines;
   if (raw.replace(/\s/g, '').length < 15) { X.empty = true; return X; }
 
+  // Lohn-/Bezügeabrechnung? (Bezeichnungen nach § 1 EBV und den Mustern von DATEV, LSF Sachsen, LfF Bayern, LBV NRW, NLBV)
+  const lohnCtx = /entgeltbescheinigung|entgeltabrechnung|lohnabrechnung|gehaltsabrechnung|verdienstabrechnung|bezuegemitteilung|bezuegeabrechnung|gehaltsmitteilung|besoldungsmitteilung|mitteilung ueber (?:die|ihre) bezuege|abrechnung der (brutto|bezuege)|brutto ?[\/-] ?netto-abrechnung|auszahlungsbetrag|nettobezuege|nettoentgelt|gesamt-?brutto|netto-?verdienst|gesetzliches netto/.test(t)
+    && !/lohnsteuerbescheinigung|elektronischen lohnsteuer/.test(t.slice(0, 400));
+  X.lohnCtx = lohnCtx;
   // ---------- Absender ----------
   const headRaw = P.headLines.join('\n');
-  const fa = headRaw.match(/Finanzamt\s+([A-ZÄÖÜ][\wäöüß\-]+(?:[ -][A-ZÄÖÜ][\wäöüß]+)?)/) || raw.match(/Finanzamt\s+([A-ZÄÖÜ][\wäöüß\-]+(?:[ -][A-ZÄÖÜ][\wäöüß]+)?)/);
+  if (lohnCtx) {
+    // Abrechnung: Absender ist die abrechnende Stelle bzw. der Arbeitgeber – nie Krankenkasse, Rentenversicherung oder Finanzamt
+    const lab = lines.map((l) => l.trim()).map((l) => l.match(/^(?:arbeitgeber|firma|absender)\s*[:.]?\s+([^\d·|]{3,60})$/i)).find(Boolean);
+    const po = raw.match(PAYROLL_RX);
+    // Rücksendezeile „Firma · Straße · PLZ Ort“ → nur der erste Teil
+    const head = lines.map((l) => l.trim().split(/\s[·|•\-–]\s(?=.*\d{5})/)[0].trim()).filter(Boolean).slice(0, 10);
+    const org = head.find((l) => l.length >= 4 && l.length <= 60 && !/^\d/.test(l) && !SV_RX.test(norm(l)) && !/datum|seite|telefon|e-mail|www\.|straße|str\.|postfach|\d{5}\s|bankverbindung|iban|abrechnung|bescheinigung|mitteilung|personal/i.test(l) && ORG.test(l));
+    const kn = [...(ctx.senders || []), ...KNOWN_SENDERS].filter((x) => norm(x).length >= 5 && !SV_RX.test(norm(x))).sort((a, b) => b.length - a.length).find((x) => hasWord(P.H.ntk, x));
+    const pick = po ? po[1] : lab ? lab[1] : org || kn;
+    if (pick) X.sender = pick.replace(/[,;:·|]+$/, '').trim();
+  }
+  const fa = lohnCtx ? null : headRaw.match(/Finanzamt\s+([A-ZÄÖÜ][\wäöüß\-]+(?:[ -][A-ZÄÖÜ][\wäöüß]+)?)/) || raw.match(/Finanzamt\s+([A-ZÄÖÜ][\wäöüß\-]+(?:[ -][A-ZÄÖÜ][\wäöüß]+)?)/);
   if (fa && !/^(Steuernummer|Steuer|Datum|Telefon|Postfach|Bitte)$/.test(fa[1])) X.sender = 'Finanzamt ' + fa[1];
-  else {
+  else if (!lohnCtx) {
     const cands = [...(ctx.senders || []), ...KNOWN_SENDERS].filter((s) => norm(s).length >= 5);
     cands.sort((x, y) => y.length - x.length);
     // Reihenfolge nach DIN 5008: bekannter Absender im Briefkopf → Firmenzeile im Briefkopf → bekannter Absender im Text (nie aus der Fußzeile)
@@ -500,8 +575,7 @@ function rxExtract(P, ctx = {}) {
   if (per) X.period = { from: per.from, to: per.to };
   const yr = t.match(/fuer (?:das |den )?(?:kalenderjahr |steuerjahr |jahr |veranlagungszeitraum |abrechnungsjahr |beitragsjahr )?(20\d\d)\b/) || t.match(/veranlagungszeitraum:? (20\d\d)/) || t.match(/einkommensteuer (20\d\d)\b/) || t.match(/(?:kosten|neben|heiz|jahres|verbrauchs)abrechnung(?: fuer)?(?: das jahr)? (20\d\d)\b/) || t.match(/(?:abrechnungsjahr|kalenderjahr|steuerjahr|beitragsjahr):? (20\d\d)\b/);
   // Monat (Lohn, Bezüge, Abschläge): „Abrechnungsmonat Januar 2026“, „für Januar 2026“, „Monat/Jahr 01/2026“, „Periode 2026/01“
-  const lohnCtx = /entgeltbescheinigung|entgeltabrechnung|lohnabrechnung|gehaltsabrechnung|verdienstabrechnung|bezuegemitteilung|abrechnung der (brutto|bezuege)|auszahlungsbetrag|nettobezuege|nettoentgelt|gesamtbrutto/.test(t);
-  const MA = '(?:fuer den monat|abrechnungsmonat|abrechnungszeitraum|monat\\/jahr|monat|periode|bezuege(?: fuer)?|bezuegemitteilung(?: fuer)?|entgeltbescheinigung(?: fuer)?|entgeltabrechnung(?: fuer)?|gehaltsabrechnung(?: fuer)?|lohnabrechnung(?: fuer)?|verdienstabrechnung(?: fuer)?|abrechnung(?: der [a-z\\/ -]{3,30})? fuer|zeitraum)';
+  const MA = '(?:fuer den monat|abrechnungsmonat|abr\\.? ?-?monat|abrechnungsperiode|lohnzeitraum|gehaltsmonat|zahlungsmonat|abrechnungszeitraum|monat\\/jahr|monat|periode|bezuege(?: fuer)?|bezuegemitteilung(?: fuer)?|entgeltbescheinigung(?: fuer)?|entgeltabrechnung(?: fuer)?|gehaltsabrechnung(?: fuer)?|lohnabrechnung(?: fuer)?|verdienstabrechnung(?: fuer)?|abrechnung(?: der [a-z\\/ -]{3,30})? fuer|zeitraum)';
   let mm = t.match(new RegExp(`${MA}\\s*:?\\s*(?:den monat\\s*)?(${MONTH_RE})\\s*(20\\d\\d)`));
   if (mm) mm = [mm[0], MONTHS[mm[1]], mm[2]];
   if (!mm) { const m2 = t.match(new RegExp(`${MA}\\s*:?\\s*(0?[1-9]|1[0-2])\\s?[\\/.-]\\s?(20\\d\\d)\\b`)); if (m2) mm = [m2[0], +m2[1], m2[2]]; }
@@ -511,7 +585,6 @@ function rxExtract(P, ctx = {}) {
   if (lohnCtx && monthPer && (!X.period || (fromIso(X.period.to) - fromIso(X.period.from)) / 86400000 > 40)) X.period = monthPer;
   if (!X.period && yr) X.period = { from: `${yr[1]}-01-01`, to: `${yr[1]}-12-31` };
   if (!X.period && monthPer) X.period = monthPer;
-  X.lohnCtx = lohnCtx;
   // Dokumentdatum
   const cut = Math.ceil(raw.length * 0.6), top = Math.ceil(raw.length * 0.4);
   const docC = D.filter((x) => !inPeriod(x) && x.s <= maxIso && !['birth', 'employ', 'refdate', 'prevb', 'valid', 'start', 'end', 'due', 'debit', 'delivery', 'effective', 'issued'].includes(x.role));
@@ -553,24 +626,12 @@ function rxExtract(P, ctx = {}) {
       }
     }
   }
-  // Lohn-/Gehaltsabrechnung: Gesamtbrutto und Auszahlungsbetrag (§ 1 Abs. 2 Nr. 2c und 7 EBV)
+  // Lohn-/Gehaltsabrechnung: Gesamtbrutto, Netto und Auszahlungs-/Überweisungsbetrag (§ 1 Abs. 2 EBV)
   if (lohnCtx) {
-    const val = (keys, last) => {
-      const idx = [...lines.keys()]; if (last) idx.reverse();
-      for (const k of keys) for (const i of idx) {
-        const nl2 = norm(lines[i]); if (!nl2.includes(k)) continue;
-        const after = lines[i].slice(nl2.indexOf(k) >= 0 ? 0 : 0);
-        const c = [...(after + ' ' + (lines[i + 1] || '')).matchAll(/(\d{1,3}(?:\.\d{3})*,\d{2})/g)].map((x) => parseAmount(x[1])).filter((v) => v && v > 0);
-        if (c.length) return c[c.length > 1 && /gesamt|summe/.test(k) ? 0 : 0];
-      }
-      return null;
-    };
-    const brutto = val(['gesamtbrutto', 'gesamt-brutto', 'bruttoentgelt', 'bruttobezuege', 'brutto-bezuege', 'bruttoverdienst', 'bruttogehalt', 'bruttolohn', 'steuerbrutto', 'brutto']);
-    const netto = val(['nettoentgelt', 'nettobezuege', 'nettoverdienst', 'netto-verdienst', 'nettolohn', 'nettogehalt']);
-    const payout = val(['auszahlungsbetrag', 'auszahlung', 'ueberweisungsbetrag', 'ueberweisung', 'zahlbetrag', 'zu ueberweisen'], true) || netto;
-    X.lohn = { brutto, netto, payout };
-    X.lohnTitle = /bezuegemitteilung|mitteilung ueber (die|ihre) bezuege|versorgungsbezuege/.test(t) ? 'Bezügemitteilung' : 'Gehaltsabrechnung';
-    if (payout) { X.amount = payout; X.mode = 'credit'; X.amountSign = 1; X.amountAnchor = 'auszahlungsbetrag'; X.paid = true; }
+    const L = lohnValues(lines);
+    X.lohn = { brutto: L.brutto, netto: L.netto, payout: L.payout, why: L.why };
+    X.lohnTitle = /bezuegemitteilung|bezuegeabrechnung|mitteilung ueber (die|ihre) bezuege|versorgungsbezuege|gehaltsmitteilung|besoldungsmitteilung/.test(t) ? 'Bezügemitteilung' : 'Gehaltsabrechnung';
+    if (L.payout) { X.amount = L.payout; X.mode = 'credit'; X.amountSign = 1; X.amountAnchor = L.why.payout || 'auszahlungsbetrag'; X.paid = true; }
   }
   // Lastschrift, Verrechnung, Barzahlung
   const ls = /sepa-lastschrift|lastschriftverfahren|per lastschrift|wird (?:von ihrem konto )?abgebucht|werden (?:von ihrem konto )?abgebucht|buchen wir .{0,40}ab\b|ziehen wir .{0,40}ein\b|wird .{0,30}eingezogen|mandatsreferenz|lastschrifteinzug|im lastschrift/;
@@ -820,4 +881,4 @@ function rxRetention(d, ctx = {}) {
 }
 
 /* Für Tests in Node */
-if (typeof module !== 'undefined') module.exports = { norm, parseAmount, addDays, addMonths, nextWorkday, prevWorkday, isWorkday, holidays, setLand, rxPrep, rxExtract, rxTypes, rxAreas, rxLaw, rxSector, rxMarks, rxLegal, rxAppeal, rxCancel, rxRetention, rxAmpel, rxMask, rxRef, rxIds, rxDates, dtLabel, dtFam, DT, AREAS, fuehrerscheinFrist, setToday: (s) => { RX_TODAY = s; } };
+if (typeof module !== 'undefined') module.exports = { lohnValues, SV_RX, PAYROLL_RX, norm, parseAmount, addDays, addMonths, nextWorkday, prevWorkday, isWorkday, holidays, setLand, rxPrep, rxExtract, rxTypes, rxAreas, rxLaw, rxSector, rxMarks, rxLegal, rxAppeal, rxCancel, rxRetention, rxAmpel, rxMask, rxRef, rxIds, rxDates, dtLabel, dtFam, DT, AREAS, fuehrerscheinFrist, setToday: (s) => { RX_TODAY = s; } };
